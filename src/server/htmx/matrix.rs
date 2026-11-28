@@ -12,7 +12,12 @@ pub(in crate::server) fn render_batch_activity(
     batches: &[BatchSummary],
 ) -> String {
     if batches.is_empty() && tests.is_empty() {
-        return "<div class=\"empty\">No batches yet.</div>".into();
+        let label = if mode == RunMode::Braket {
+            "brackets"
+        } else {
+            "batches"
+        };
+        return format!(r#"<div class="empty">No {label} yet.</div>"#);
     }
     let mut html = String::new();
     for (batch, label) in tests

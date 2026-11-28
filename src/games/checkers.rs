@@ -128,7 +128,7 @@ impl Checkers {
 
     pub async fn play_game(
         mut self,
-        agents: Vec<AIAgent>,
+        agents: &[AIAgent],
         observer: Option<tokio::sync::mpsc::Sender<GameEvent>>,
     ) -> CheckersResult {
         let started = Instant::now();
@@ -183,7 +183,6 @@ impl Checkers {
         agent: &AIAgent,
         player: CheckersPlayer,
     ) -> Result<(), String> {
-        let started = Instant::now();
         let state_before = self.state_to_json();
         let request = MoveRequest {
             turn_index: self.state.turn_number,
@@ -199,8 +198,9 @@ impl Checkers {
             }),
             instructions: Some("Captures are mandatory. When a capture continues, include every landing square in path.".to_string()),
         };
-        let response = agent
-            .execute_turn(&request)
+        let (response, time_taken) = self
+            .stats
+            .request_move(usize::from(player == CheckersPlayer::Red), agent, &request)
             .await
             .map_err(|error| format!("Agent error: {error}"))?;
         let move_value = response.chosen_move;
@@ -218,7 +218,7 @@ impl Checkers {
             turn_number: self.state.turn_number,
             player: agent.name().to_string(),
             move_made: move_value,
-            time_taken_ms: started.elapsed().as_millis() as u64,
+            time_taken_ms: time_taken.as_millis() as u64,
             move_valid: valid,
             error_message: error.clone(),
             state_before,

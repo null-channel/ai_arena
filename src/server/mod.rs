@@ -1,4 +1,5 @@
 mod app;
+mod bracket;
 mod config;
 mod error;
 mod htmx;

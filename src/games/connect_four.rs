@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Instant;
 
-use crate::agent::{AIAgent, MoveRequest, MoveResponse};
+use crate::agent::{AIAgent, MoveRequest};
 use crate::games::events::GameEvent;
 use crate::games::stats::{GameStats, TurnStats};
 
@@ -87,7 +87,7 @@ impl ConnectFour {
 
     pub async fn play_game(
         mut self,
-        agents: Vec<AIAgent>,
+        agents: &[AIAgent],
         observer: Option<tokio::sync::mpsc::Sender<GameEvent>>,
     ) -> ConnectFourResult {
         let start_time = Instant::now();
@@ -172,7 +172,6 @@ impl ConnectFour {
     }
 
     async fn execute_turn(&mut self, agent: &AIAgent, player: Player) -> Result<(), String> {
-        let turn_start = Instant::now();
         self.state.turn_number += 1;
 
         // Create game state JSON
@@ -203,12 +202,11 @@ impl ConnectFour {
         };
 
         // Get move from agent
-        let move_response: MoveResponse = agent
-            .execute_turn(&move_request)
+        let (move_response, time_taken) = self
+            .stats
+            .request_move(usize::from(player == Player::Yellow), agent, &move_request)
             .await
             .map_err(|e| format!("Agent error: {}", e))?;
-
-        let time_taken = turn_start.elapsed();
 
         // Parse move
         let move_data = move_response.chosen_move;

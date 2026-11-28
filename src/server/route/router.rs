@@ -11,7 +11,7 @@ use tower_http::{
     services::ServeDir,
 };
 
-use super::{games, leaderboard, matrix, runs, secrets, websocket};
+use super::{batch, bracket, games, leaderboard, matrix, multi, runs, secrets, websocket};
 use crate::server::config::RunMode;
 use crate::server::{htmx, sessions::live_game_summaries, state::AppState};
 
@@ -61,7 +61,9 @@ pub(in crate::server) fn build_router(
         .merge(super::kubebench::routes())
         .merge(super::toolbench::routes())
         .merge(super::turing::routes())
+        .merge(multi::routes())
         .merge(matrix::routes())
+        .merge(bracket::routes())
         .merge(leaderboard::routes())
         .merge(runs::routes())
         .merge(secrets::routes())
@@ -118,7 +120,7 @@ pub(super) async fn console_page(state: AppState, mode: RunMode) -> Html<String>
     let activity = if mode == RunMode::Single {
         htmx::render_games_fragment(&live_game_summaries(&state).await)
     } else {
-        matrix::batch_activity(State(state.clone()), Extension(mode))
+        batch::batch_activity(State(state.clone()), Extension(mode))
             .await
             .map(|Html(activity)| activity)
             .unwrap_or_else(|_| "<p class='empty'>Batch history is unavailable.</p>".into())

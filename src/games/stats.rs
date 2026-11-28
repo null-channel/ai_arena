@@ -1,3 +1,6 @@
+use std::time::{Duration, Instant};
+
+use crate::agent::{AIAgent, AgentResult, MoveRequest, MoveResponse};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -31,6 +34,9 @@ pub struct GameStats {
     pub turns: Vec<TurnStats>,
     /// Total game duration in milliseconds
     pub total_duration_ms: u64,
+    /// Cumulative time spent waiting for each seat to respond, including retries.
+    #[serde(default)]
+    pub response_time: [Duration; 2],
     /// Number of invalid moves attempted
     pub invalid_moves: u32,
     /// Winner of the game (None if draw or incomplete)
@@ -44,10 +50,24 @@ impl GameStats {
         Self {
             turns: Vec::new(),
             total_duration_ms: 0,
+            response_time: [Duration::ZERO; 2],
             invalid_moves: 0,
             winner: None,
             draw: false,
         }
+    }
+
+    pub async fn request_move(
+        &mut self,
+        seat: usize,
+        agent: &AIAgent,
+        request: &MoveRequest,
+    ) -> AgentResult<(MoveResponse, Duration)> {
+        let start = Instant::now();
+        let response = agent.execute_turn(request).await;
+        let elapsed = start.elapsed();
+        self.response_time[seat] += elapsed;
+        response.map(|reply| (reply, elapsed))
     }
 
     pub fn add_turn(&mut self, turn: TurnStats) {

@@ -398,6 +398,7 @@ mod tests {
         state.games.lock().await.insert(
             game_id.clone(),
             GameSession {
+                draw_rule: Default::default(),
                 mode: crate::server::state::ArenaMode::Test,
                 game_type: "TicTacToe".to_string(),
                 game: Game::new("TicTacToe").unwrap(),
@@ -472,6 +473,7 @@ mod tests {
         state.games.lock().await.insert(
             game_id.clone(),
             GameSession {
+                draw_rule: Default::default(),
                 mode: crate::server::state::ArenaMode::Test,
                 game_type: "TicTacToe".to_string(),
                 game: Game::new("TicTacToe").unwrap(),

@@ -58,7 +58,7 @@ impl Chess {
 
     pub async fn play_game(
         mut self,
-        agents: Vec<AIAgent>,
+        agents: &[AIAgent],
         observer: Option<tokio::sync::mpsc::Sender<GameEvent>>,
     ) -> ChessResult {
         let start_time = Instant::now();
@@ -167,8 +167,6 @@ impl Chess {
     }
 
     async fn execute_turn(&mut self, agent: &AIAgent, turn_number: u32) -> Result<(), String> {
-        let turn_start = Instant::now();
-
         let state_json = self.state_to_json(turn_number);
         let state_before = state_json.clone();
 
@@ -194,12 +192,15 @@ impl Chess {
             ),
         };
 
-        let move_response = agent
-            .execute_turn(&move_request)
+        let (move_response, time_taken) = self
+            .stats
+            .request_move(
+                self.game.current_position().side_to_move().to_index(),
+                agent,
+                &move_request,
+            )
             .await
             .map_err(|e| format!("Agent error: {}", e))?;
-
-        let time_taken = turn_start.elapsed();
 
         let move_data = move_response.chosen_move;
         let move_str = move_data

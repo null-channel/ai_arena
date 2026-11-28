@@ -95,7 +95,7 @@ impl Battleship {
 
     pub async fn play_game(
         mut self,
-        agents: Vec<AIAgent>,
+        agents: &[AIAgent],
         observer: Option<tokio::sync::mpsc::Sender<GameEvent>>,
     ) -> BattleshipResult {
         let started = Instant::now();
@@ -139,7 +139,6 @@ impl Battleship {
     }
 
     async fn execute_turn(&mut self, agent: &AIAgent) -> Result<(), String> {
-        let started = Instant::now();
         let player = self.current_player;
         let state_before = self.state_to_json(player);
         let request = MoveRequest {
@@ -159,8 +158,9 @@ impl Battleship {
                     .to_string(),
             ),
         };
-        let response = agent
-            .execute_turn(&request)
+        let (response, time_taken) = self
+            .stats
+            .request_move(player, agent, &request)
             .await
             .map_err(|error| format!("Agent error: {error}"))?;
         let move_value = response.chosen_move;
@@ -183,7 +183,7 @@ impl Battleship {
             turn_number: self.turn_number,
             player: agent.name().to_string(),
             move_made: move_value,
-            time_taken_ms: started.elapsed().as_millis() as u64,
+            time_taken_ms: time_taken.as_millis() as u64,
             move_valid: valid,
             error_message: error.clone(),
             state_before,

@@ -177,13 +177,20 @@ function updateMatrix(form) {
         form.querySelector('button[type=submit]').disabled = total === 0 || total > limit;
         return;
     }
-    const repetitions = form.elements.repetitions;
-    const pairs = cards.length * (cards.length - 1) / 2;
+    const bracket = Boolean(form.elements.best_of);
+    const repetitions = form.elements.best_of || form.elements.repetitions;
+    const pairs = bracket ? cards.length - 1 : cards.length * (cards.length - 1) / 2;
     const total = pairs * repetitions.valueAsNumber;
     const output = form.querySelector('[data-match-count]');
     const limit = Number(output.dataset.limit);
     const tooMany = total > limit;
     repetitions.setCustomValidity(tooMany ? `Choose at most ${limit} total matches.` : '');
+    if (bracket) {
+        output.textContent = repetitions.validity.stepMismatch || !Number.isInteger(total) || total <= 0
+            ? 'Enter a positive odd number of games.'
+            : `${pairs} ${pairs === 1 ? 'pairing' : 'pairings'} · up to ${total} ${total === 1 ? 'game' : 'games'}${tooMany ? ` (limit ${limit})` : ''}`;
+        return;
+    }
     output.textContent = Number.isInteger(total) && total > 0
         ? `${pairs} ${pairs === 1 ? 'pair' : 'pairs'} · ${total} ${total === 1 ? 'match' : 'matches'} total${tooMany ? ` (limit ${limit})` : ''}`
         : 'Enter the number of matches per pair.';
@@ -218,7 +225,7 @@ document.addEventListener('input', event => {
             task.checked = event.target.checked;
         }
     }
-    if (event.target.matches('[data-kube-all], [data-kube-task]') || (event.target.name === 'repetitions' && event.target.form?.querySelector('[data-match-count]'))) {
+    if (event.target.matches('[data-kube-all], [data-kube-task]') || (['repetitions', 'best_of'].includes(event.target.name) && event.target.form?.querySelector('[data-match-count]'))) {
         updateMatrix(event.target.form);
     }
 });

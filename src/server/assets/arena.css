@@ -222,3 +222,27 @@ pre { padding: 12px; border-radius: 2px; background: var(--subtle); overflow: au
 .turing-chat { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .turing-chat .bench-form { margin: 12px 0; gap: 10px; }
 .turing-chat .actions, .turing-chat .board-meta { margin-top: 0; }
+
+.bracket-scroll { overflow-x: auto; padding: 4px; }
+.bracket-tree { display: flex; width: max-content; gap: 2rem; }
+.bracket-round, .bracket-slots { display: flex; flex-direction: column; }
+.bracket-round { width: 15rem; }
+.bracket-slots, .bracket-slot { flex: 1; }
+.bracket-slot { position: relative; display: flex; align-items: center; padding: .5rem 0; }
+.bracket-node { width: 100%; border: 1px solid var(--line); background: var(--subtle); padding: .75rem; text-decoration: none; color: var(--ink); }
+.bracket-node:hover { border-color: var(--accent); }
+.bracket-node small { color: var(--muted); }
+.bracket-player, .bracket-game { display: flex; justify-content: space-between; gap: 1rem; }
+.bracket-player { margin-top: .25rem; overflow-wrap: anywhere; }
+.bracket-player.winner { color: var(--accent); font-weight: 700; }
+.bracket-game { padding: .75rem 0; border-bottom: 1px solid var(--line); }
+.bracket-round:not(:last-child) .bracket-slot::after {
+    content: ""; position: absolute; left: 100%; top: 50%; width: 1rem; height: 50%;
+    border-top: 1px solid var(--line); border-right: 1px solid var(--line);
+}
+.bracket-round:not(:last-child) .bracket-slot:nth-child(even)::after {
+    top: 0; border-top: 0; border-bottom: 1px solid var(--line);
+}
+.bracket-round:not(:first-child) .bracket-slot::before {
+    content: ""; position: absolute; right: 100%; width: 1rem; border-top: 1px solid var(--line);
+}

@@ -23,6 +23,15 @@ pub enum Game {
     Battleship(BattleshipConfig),
 }
 
+#[derive(Clone, Copy, Default)]
+pub enum DrawRule {
+    #[default]
+    Allow,
+    Braket {
+        higher_seed_seat: usize,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub enum PlayerOrder {
     Random,
@@ -213,15 +222,26 @@ impl Game {
         observer: Option<tokio::sync::mpsc::Sender<GameEvent>>,
         secrets: Option<&crate::secrets::SecretsManager>,
     ) -> TestResult {
-        let result = match self {
+        self.play_with_draw_rule(agents, observer, secrets, DrawRule::Allow)
+            .await
+    }
+
+    pub async fn play_with_draw_rule(
+        &self,
+        agents: Vec<AIAgentConfig>,
+        observer: Option<tokio::sync::mpsc::Sender<GameEvent>>,
+        secrets: Option<&crate::secrets::SecretsManager>,
+        draw_rule: DrawRule,
+    ) -> TestResult {
+        let agents = build_agents(agents, secrets);
+        let mut result = match self {
             Game::TicTacToe(config) => {
-                let agents = build_agents(agents, secrets);
                 let game_config = GameTicTacToeConfig {
                     board_size: config.board_size,
                     win_length: config.win_length,
                 };
                 let game = TicTacToe::new(game_config);
-                let result = game.play_game(agents, observer.clone()).await;
+                let result = game.play_game(&agents, observer.clone()).await;
 
                 TestResult::TicTacToe(TicTacToeResult {
                     winner: result.winner.clone(),
@@ -230,12 +250,11 @@ impl Game {
                 })
             }
             Game::RockPaperScissors(config) => {
-                let agents = build_agents(agents, secrets);
                 let game_config = GameRockPaperScissorsConfig {
                     rounds: config.rounds,
                 };
                 let game = RockPaperScissors::new(game_config);
-                let result = game.play_game(agents, observer.clone()).await;
+                let result = game.play_game(&agents, observer.clone()).await;
 
                 TestResult::RockPaperScissors(RockPaperScissorsResult {
                     winner: result.winner.clone(),
@@ -244,14 +263,13 @@ impl Game {
                 })
             }
             Game::ConnectFour(config) => {
-                let agents = build_agents(agents, secrets);
                 let game_config = GameConnectFourConfig {
                     rows: config.rows,
                     cols: config.cols,
                     win_length: config.win_length,
                 };
                 let game = ConnectFour::new(game_config);
-                let result = game.play_game(agents, observer.clone()).await;
+                let result = game.play_game(&agents, observer.clone()).await;
 
                 TestResult::ConnectFour(ConnectFourResult {
                     winner: result.winner.clone(),
@@ -260,30 +278,33 @@ impl Game {
                 })
             }
             Game::Chess(config) => {
-                let agents = build_agents(agents, secrets);
                 let game_config = GameChessConfig {
                     start_fen: config.start_fen.clone(),
                 };
                 let game = Chess::new(game_config);
-                let result = game.play_game(agents, observer.clone()).await;
+                let result = game.play_game(&agents, observer.clone()).await;
 
                 TestResult::Chess(result)
             }
             Game::Checkers(config) => {
-                let agents = build_agents(agents, secrets);
                 let game = Checkers::new(GameCheckersConfig {
                     max_turns: config.max_turns,
                 });
-                TestResult::Checkers(game.play_game(agents, observer.clone()).await)
+                TestResult::Checkers(game.play_game(&agents, observer.clone()).await)
             }
             Game::Battleship(config) => {
-                let agents = build_agents(agents, secrets);
                 let game = Battleship::new(GameBattleshipConfig {
                     max_turns: config.max_turns,
                 });
-                TestResult::Battleship(game.play_game(agents, observer.clone()).await)
+                TestResult::Battleship(game.play_game(&agents, observer.clone()).await)
             }
         };
+
+        if let (DrawRule::Braket { higher_seed_seat }, [first, second]) =
+            (draw_rule, agents.as_slice())
+        {
+            result.resolve_bracket_draw([first.name(), second.name()], higher_seed_seat);
+        }
 
         if let Some(observer) = observer {
             let event = match result.error() {
@@ -306,6 +327,42 @@ impl Game {
 }
 
 impl TestResult {
+    fn resolve_bracket_draw(&mut self, players: [&str; 2], higher_seed_seat: usize) {
+        // Chess also stops at its move cap with a successful, winnerless result.
+        let chess_turn_limit = matches!(self, Self::Chess(r) if r.winner.is_none());
+        if self.error().is_some()
+            || self.stats().winner.is_some()
+            || !(self.stats().draw || chess_turn_limit)
+        {
+            return;
+        }
+
+        let (winner, stats) = match self {
+            Self::TicTacToe(r) => (&mut r.winner, &mut r.stats),
+            Self::RockPaperScissors(r) => (&mut r.winner, &mut r.stats),
+            Self::ConnectFour(r) => (&mut r.winner, &mut r.stats),
+            Self::Chess(r) => (&mut r.winner, &mut r.stats),
+            Self::Checkers(r) => (&mut r.winner, &mut r.stats),
+            Self::Battleship(r) => (&mut r.winner, &mut r.stats),
+        };
+        let [first, second] = stats.response_time;
+        let label = match first.cmp(&second) {
+            std::cmp::Ordering::Less => {
+                format!("{} (time tiebreak, {first:?} vs {second:?})", players[0])
+            }
+            std::cmp::Ordering::Greater => {
+                format!("{} (time tiebreak, {second:?} vs {first:?})", players[1])
+            }
+            std::cmp::Ordering::Equal => format!(
+                "{} (higher seed, both clocks {first:?})",
+                players[higher_seed_seat]
+            ),
+        };
+        *winner = Some(label.clone());
+        stats.winner = Some(label);
+        stats.draw = false;
+    }
+
     pub fn stats(&self) -> &GameStats {
         match self {
             TestResult::TicTacToe(result) => &result.stats,
@@ -332,6 +389,35 @@ impl TestResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equal_bracket_clocks_favor_the_higher_seed_and_errors_keep_their_outcome() {
+        let draw = TicTacToeResult {
+            stats: GameStats {
+                draw: true,
+                ..Default::default()
+            },
+            error: None,
+            winner: None,
+        };
+        let mut result = TestResult::TicTacToe(draw.clone());
+        result.resolve_bracket_draw(["OpenAI_1", "OpenAI_2"], 1);
+        assert!(!result.stats().draw);
+        assert!(
+            result
+                .stats()
+                .winner
+                .as_deref()
+                .unwrap()
+                .starts_with("OpenAI_2 (higher seed")
+        );
+        let mut failed = TestResult::TicTacToe(TicTacToeResult {
+            error: Some("offline".into()),
+            ..draw
+        });
+        failed.resolve_bracket_draw(["OpenAI_1", "OpenAI_2"], 0);
+        assert!(failed.stats().winner.is_none());
+    }
 
     #[test]
     fn test_game_from_string() {

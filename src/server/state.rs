@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use tokio::sync::Mutex;
 
 use super::{config::FormDefaults, jobs::MatrixJob, sessions::GameSession};
@@ -40,6 +43,7 @@ pub(super) struct AppState {
     pub(super) kubebench: super::kubebench::Kubebench,
     pub(super) turing: super::turing::Turing,
     pub(super) toolbench: super::toolbench::Toolbench,
+    pub(super) active_brackets: Arc<Mutex<HashSet<String>>>,
     pub(super) matrix_jobs: Arc<Mutex<HashMap<String, MatrixJob>>>,
     pub(super) auth_token: Option<String>,
 }
@@ -91,6 +95,7 @@ impl AppState {
             kubebench: Default::default(),
             turing: Default::default(),
             toolbench: Default::default(),
+            active_brackets: Default::default(),
             matrix_jobs: Arc::new(Mutex::new(HashMap::new())),
             auth_token,
         }

@@ -8,6 +8,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::agent_config::AIAgentConfig;
+use crate::bracket::{Bracket, SeriesGame, pairing_side};
 use crate::games::game::{Game, TestResult};
 use crate::games::stats::TurnStats;
 
@@ -154,6 +155,8 @@ pub struct RunMetadata {
     pub repetition: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matrix_job_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bracket_node: Option<usize>,
 }
 
 impl RunMetadata {
@@ -163,6 +166,7 @@ impl RunMetadata {
             description: None,
             repetition: None,
             matrix_job_id: None,
+            bracket_node: None,
         }
     }
 }
@@ -397,16 +401,107 @@ impl RunStore {
         .await
     }
 
+    pub async fn create_bracket(
+        &self,
+        game: &Game,
+        best_of: u32,
+        models: &[String],
+    ) -> Result<String, String> {
+        let game_type = game.name().to_owned();
+        let models = to_json_string(models)?;
+        self.with_connection(move |conn| {
+            ensure_schema(conn)?;
+            let id = Uuid::new_v4().to_string();
+            conn.execute(
+                "INSERT INTO brackets (id, game_type, best_of, models_json, created_at, status)
+                VALUES (?, ?, ?, ?, ?, 'running')",
+                params![id, game_type, best_of, models, now_timestamp()],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(id)
+        })
+        .await
+    }
+
+    pub async fn finish_bracket(&self, id: &str, error: Option<String>) -> Result<(), String> {
+        let id = id.to_owned();
+        self.with_connection(move |conn| {
+            let status = if error.is_some() {
+                "error"
+            } else {
+                "completed"
+            };
+            conn.execute(
+                "UPDATE brackets SET status = ?, error = ? WHERE id = ?",
+                params![status, error, id],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn get_bracket(&self, id: &str) -> Result<Option<Bracket>, String> {
+        use duckdb::OptionalExt;
+        let id = id.to_owned();
+        self.with_connection(move |conn| {
+            ensure_schema(conn)?;
+            let header = conn.query_row(
+                "SELECT game_type, best_of, models_json, status, error FROM brackets WHERE id = ?",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?, row.get(3)?, row.get(4)?)),
+            ).optional().map_err(|e| e.to_string())?;
+            let Some((game_type, best_of, models, status, error)) = header else {
+                return Ok(None);
+            };
+            let mut bracket = Bracket {
+                id, game_type, best_of, status, error,
+                models: serde_json::from_str(&models).map_err(|e| e.to_string())?,
+                rounds: Vec::new(),
+            };
+            let mut query = conn.prepare(
+                "SELECT id, metadata_json, status, winner, draw FROM runs
+                 WHERE matrix_job_id = ? AND batch_mode = 'braket' ORDER BY rowid",
+            ).map_err(|e| e.to_string())?;
+            let mut rows = query.query(params![bracket.id]).map_err(|e| e.to_string())?;
+            let mut games = HashMap::<usize, Vec<SeriesGame>>::new();
+            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                let metadata: String = row.get(1).map_err(|e| e.to_string())?;
+                let meta: RunMetadata = serde_json::from_str(&metadata).map_err(|e| e.to_string())?;
+                let node = meta.bracket_node.ok_or("Missing bracket node")?;
+                let number = meta.repetition.ok_or("Missing bracket game number")?;
+                let status: String = row.get(2).map_err(|e| e.to_string())?;
+                let label: Option<String> = row.get(3).map_err(|e| e.to_string())?;
+                let draw: bool = row.get(4).map_err(|e| e.to_string())?;
+                let winner = label.as_deref().and_then(winner_agent_index)
+                    .filter(|&seat| seat < 2 && status == "completed" && !draw)
+                    .map(|seat| pairing_side(number, seat));
+                let game = SeriesGame {
+                    id: row.get(0).map_err(|e| e.to_string())?,
+                    number, status, winner,
+                };
+                games.entry(node).or_default().push(game);
+            }
+            bracket.build_rounds(games);
+            Ok(Some(bracket))
+        }).await
+    }
+
     pub async fn list_batches(&self, mode: &str) -> Result<Vec<BatchSummary>, String> {
         let mode = mode.to_owned();
         self.with_connection(move |conn| {
             ensure_schema(conn)?;
             // Older batches were all recorded as matrix jobs.
-            let mut query = conn.prepare(
+            let sql = if mode == "braket" {
+                "SELECT b.id, b.game_type, count(r.id), count(r.id) FILTER (WHERE r.status IN ('completed', 'error'))
+                 FROM brackets b LEFT JOIN runs r ON r.matrix_job_id = b.id AND r.batch_mode = ?1
+                 GROUP BY b.id, b.game_type, b.created_at ORDER BY b.created_at DESC, b.id"
+            } else {
                 "SELECT matrix_job_id, game_type, count(*), count(*) FILTER (WHERE status IN ('completed', 'error'))
                  FROM runs WHERE matrix_job_id IS NOT NULL AND coalesce(batch_mode, 'matrix') = ?1
                  GROUP BY matrix_job_id, game_type ORDER BY min(created_at) DESC, matrix_job_id"
-            ).map_err(|err| err.to_string())?;
+            };
+            let mut query = conn.prepare(sql).map_err(|err| err.to_string())?;
             let rows = query.query_map(params![mode], |row| Ok(BatchSummary {
                 id: row.get(0)?, game_type: row.get(1)?, total: row.get(2)?, finished: row.get(3)?,
             })).map_err(|err| err.to_string())?;
@@ -431,6 +526,8 @@ impl RunStore {
                            max(coalesce(finished_at, created_at)) AS last_finish
                     FROM runs WHERE game_type = ?1 AND matrix_job_id IS NOT NULL
                           AND coalesce(batch_mode, 'matrix') = ?2
+                          AND (batch_mode IS DISTINCT FROM 'braket' OR matrix_job_id IN
+                               (SELECT id FROM brackets WHERE status IN ('completed', 'error')))
                     GROUP BY matrix_job_id
                     HAVING count(*) = count(*) FILTER (WHERE status IN ('completed', 'error'))
                  )
@@ -708,6 +805,16 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
             metadata_json VARCHAR
         );
 
+        CREATE TABLE IF NOT EXISTS brackets (
+            id VARCHAR PRIMARY KEY,
+            game_type VARCHAR NOT NULL,
+            best_of INTEGER NOT NULL,
+            models_json VARCHAR NOT NULL,
+            created_at VARCHAR NOT NULL,
+            status VARCHAR NOT NULL,
+            error VARCHAR
+        );
+
         CREATE TABLE IF NOT EXISTS run_turns (
             run_id VARCHAR NOT NULL,
             seq BIGINT NOT NULL,
@@ -831,7 +938,7 @@ fn stored_turn_from_row(row: &duckdb::Row<'_>) -> duckdb::Result<StoredTurn> {
     })
 }
 
-fn winner_agent_index(winner: &str) -> Option<usize> {
+pub(crate) fn winner_agent_index(winner: &str) -> Option<usize> {
     let (_, suffix) = winner.split_once('_')?;
     let digits = suffix
         .chars()

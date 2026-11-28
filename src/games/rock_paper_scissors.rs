@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Instant;
 
-use crate::agent::{AIAgent, MoveRequest, MoveResponse};
+use crate::agent::{AIAgent, MoveRequest};
 use crate::games::events::GameEvent;
 use crate::games::stats::{GameStats, TurnStats};
 
@@ -89,7 +89,7 @@ impl RockPaperScissors {
 
     pub async fn play_game(
         mut self,
-        agents: Vec<AIAgent>,
+        agents: &[AIAgent],
         observer: Option<tokio::sync::mpsc::Sender<GameEvent>>,
     ) -> RockPaperScissorsResult {
         let start_time = Instant::now();
@@ -182,8 +182,6 @@ impl RockPaperScissors {
         player_one_agent: &AIAgent,
         player_two_agent: &AIAgent,
     ) -> Result<RoundResult, String> {
-        let round_start = Instant::now();
-
         // Create game state JSON
         let state_json = self.state_to_json();
         let state_before = state_json.clone();
@@ -221,17 +219,17 @@ impl RockPaperScissors {
         };
 
         // Get moves from both agents (could be parallelized in the future)
-        let move_response_one: MoveResponse = player_one_agent
-            .execute_turn(&move_request_one)
+        let (move_response_one, time_one) = self
+            .stats
+            .request_move(0, player_one_agent, &move_request_one)
             .await
             .map_err(|e| format!("Player 1 error: {}", e))?;
 
-        let move_response_two: MoveResponse = player_two_agent
-            .execute_turn(&move_request_two)
+        let (move_response_two, time_two) = self
+            .stats
+            .request_move(1, player_two_agent, &move_request_two)
             .await
             .map_err(|e| format!("Player 2 error: {}", e))?;
-
-        let time_taken = round_start.elapsed();
 
         // Parse choices
         let choice_one_result = self.parse_choice(&move_response_one.chosen_move, "Player 1");
@@ -267,7 +265,7 @@ impl RockPaperScissors {
             turn_number: turn_number * 2 - 1, // Odd numbers for player 1
             player: player_one_agent.name().to_string(),
             move_made: move_response_one.chosen_move.clone(),
-            time_taken_ms: time_taken.as_millis() as u64,
+            time_taken_ms: time_one.as_millis() as u64,
             move_valid: choice_one_valid,
             error_message: choice_one_error,
             state_before: state_before.clone(),
@@ -281,7 +279,7 @@ impl RockPaperScissors {
             turn_number: turn_number * 2, // Even numbers for player 2
             player: player_two_agent.name().to_string(),
             move_made: move_response_two.chosen_move.clone(),
-            time_taken_ms: time_taken.as_millis() as u64,
+            time_taken_ms: time_two.as_millis() as u64,
             move_valid: choice_two_valid,
             error_message: choice_two_error,
             state_before: state_before.clone(),

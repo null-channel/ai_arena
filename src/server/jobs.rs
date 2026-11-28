@@ -141,6 +141,7 @@ pub(super) async fn create_matrix_job(
                 description: None,
                 repetition: Some(repetition),
                 matrix_job_id: Some(matrix_id.clone()),
+                bracket_node: None,
             };
             (agents, Some(metadata))
         })

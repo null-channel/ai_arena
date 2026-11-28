@@ -47,7 +47,13 @@ async fn handle_game_socket(socket: WebSocket, state: AppState, game_id: String)
             }
         };
 
-        if !matches!(session.status, GameStatus::Pending) {
+        // The tournament scheduler owns bracket sessions, including the pending interval.
+        if !matches!(session.status, GameStatus::Pending)
+            || matches!(
+                session.draw_rule,
+                crate::games::game::DrawRule::Braket { .. }
+            )
+        {
             let _ = sender
                 .send(Message::Text(
                     serde_json::json!({"error": "Game already started or completed"})

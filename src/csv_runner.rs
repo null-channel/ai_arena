@@ -208,6 +208,7 @@ pub async fn run_csv_batch<P: AsRef<Path>>(
                             .then(|| test_case.description.clone()),
                         repetition: Some(rep + 1),
                         matrix_job_id: None,
+                        bracket_node: None,
                     }),
                 )
                 .await?;

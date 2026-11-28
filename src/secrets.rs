@@ -191,6 +191,40 @@ impl SecretsManager {
         })
     }
 
+    /// List every stored secret key (never the values) in dot notation, one per line,
+    /// e.g. "openai.default.api_key". Returns `None` when no secrets are stored.
+    pub fn list(&self) -> Option<String> {
+        match self.mode {
+            SecretMode::Env => Some("Not supported in Env mode.".to_string()),
+            SecretMode::Secret => {
+                let mut keys = Vec::new();
+                Self::collect_keys(&self.secrets, "", &mut keys);
+                if keys.is_empty() {
+                    None
+                } else {
+                    Some(keys.join("\n"))
+                }
+            }
+        }
+    }
+
+    /// Walk nested tables, recording the dotted path of every non-table value.
+    fn collect_keys(value: &toml::Value, prefix: &str, keys: &mut Vec<String>) {
+        match value {
+            toml::Value::Table(table) => {
+                for (name, child) in table {
+                    let path = if prefix.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{prefix}.{name}")
+                    };
+                    Self::collect_keys(child, &path, keys);
+                }
+            }
+            _ => keys.push(prefix.to_string()),
+        }
+    }
+
     /// Get a secret value by key (supports dot notation, e.g., "openai.default.api_key")
     pub fn get(&self, key: &str) -> Option<String> {
         match self.mode {
@@ -420,6 +454,56 @@ mod tests {
         assert!(profiles.contains(&"openai.dev".to_string()));
         assert!(profiles.contains(&"anthropic.prod".to_string()));
         assert_eq!(profiles.len(), 3);
+    }
+
+    #[test]
+    fn test_list_keys_without_values() {
+        let toml_str = r#"
+            top_level = "sk-top"
+
+            [openai]
+            default = { api_key = "sk-openai" }
+
+            [anthropic.prod]
+            api_key = "sk-ant"
+            org = "org-123"
+        "#;
+
+        let manager = SecretsManager {
+            mode: SecretMode::Secret,
+            secrets: toml::from_str(toml_str).unwrap(),
+            config_path: PathBuf::from("dummy"),
+            encryption_key: None,
+            salt: None,
+        };
+
+        let listed = manager.list().unwrap();
+        let mut keys: Vec<&str> = listed.lines().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec![
+                "anthropic.prod.api_key",
+                "anthropic.prod.org",
+                "openai.default.api_key",
+                "top_level",
+            ]
+        );
+        assert!(!listed.contains("sk-"));
+        assert!(!listed.contains("org-123"));
+    }
+
+    #[test]
+    fn test_list_empty() {
+        let manager = SecretsManager {
+            mode: SecretMode::Secret,
+            secrets: toml::from_str("").unwrap(),
+            config_path: PathBuf::from("dummy"),
+            encryption_key: None,
+            salt: None,
+        };
+
+        assert_eq!(manager.list(), None);
     }
 
     #[test]

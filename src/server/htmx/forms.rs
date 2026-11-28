@@ -73,6 +73,7 @@ pub(in crate::server) fn render_form(
     let (action, target, launch) = match mode {
         RunMode::Single => ("/games/start", "start-form", "Start match"),
         RunMode::Multi => ("/multi", "matrix-form", "Start multi"),
+        RunMode::Braket => ("/braket", "matrix-form", "Start braket"),
         RunMode::Matrix => ("/matrix", "matrix-form", "Start matrix"),
     };
     let mut html = format!(
@@ -85,7 +86,9 @@ pub(in crate::server) fn render_form(
         RunMode::Single => "/history/summary",
         RunMode::Multi => "/multi/results",
         RunMode::Matrix => "/matrix/results",
+        RunMode::Braket => "/braket/results",
     };
+    let bracket = mode == RunMode::Braket;
     html.push_str(&format!(r##"<fieldset><legend>Game type</legend><div class="game-options" hx-get="{results_path}" hx-trigger="change, every 10s" hx-target="#recent-results" hx-include="find input:checked" hx-sync="this:replace">"##));
     for &(value, label, icon) in GAMES {
         let checked = if defaults.game_type == value {
@@ -96,16 +99,23 @@ pub(in crate::server) fn render_form(
         html.push_str(&format!(r#"<label class="radio-card"><input type="radio" name="game_type" value="{value}" {checked}><span><i aria-hidden="true">{icon}</i>{label}</span></label>"#));
     }
     html.push_str("</div></fieldset>");
-    let roster = mode == RunMode::Matrix;
+    if bracket {
+        html.push_str(r#"<p class="notice">On a draw, the agent with the lower total response time wins. Equal times favor the higher seed.</p>"#);
+    }
+    let roster = bracket || mode == RunMode::Matrix;
     if mode != RunMode::Single {
         let (repetitions, concurrency) = counts.unwrap_or(if roster { (3, 4) } else { (10, 4) });
-        let repeat_label = if roster {
+        let repeat_field = if bracket { "best_of" } else { "repetitions" };
+        let step = if bracket { 2 } else { 1 };
+        let repeat_label = if bracket {
+            "Best of (odd number of games)"
+        } else if roster {
             "Matches per pair"
         } else {
             "Matches"
         };
         html.push_str(&format!(r#"<fieldset><legend>{} settings</legend><div class="form-grid">
-            <label>{repeat_label}<input name="repetitions" type="number" min="1" max="1000" value="{repetitions}" required></label>
+            <label>{repeat_label}<input name="{repeat_field}" type="number" min="1" step="{step}" max="1000" value="{repetitions}" required></label>
             <label>Concurrent matches<input name="concurrency_limit" type="number" min="1" max="32" value="{concurrency}" required></label>
         </div></fieldset>"#, mode.label()));
     }
@@ -131,9 +141,14 @@ pub(in crate::server) fn render_form(
     if roster {
         let mut blank = defaults.agent_one.clone();
         blank.model.clear();
+        let schedule = if bracket {
+            "1 pairing · up to 3 games"
+        } else {
+            "1 pair · 3 matches total"
+        };
         html.push_str(&format!(r#"<template id="agent-template">{}</template>
             <button type="button" class="roster-action" data-add-agent>+ Add agent</button>
-            <output class="schedule-count" data-match-count data-limit="{}" aria-live="polite">1 pair · 3 matches total</output>
+            <output class="schedule-count" data-match-count data-limit="{}" aria-live="polite">{schedule}</output>
             <div id="matrix-feedback" role="alert"></div>"#,
             render_agent("newslot", 3, &blank, profiles, true), crate::server::jobs::MAX_JOB_RUNS));
     }

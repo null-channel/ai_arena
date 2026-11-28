@@ -179,7 +179,7 @@ async fn start_matrix(
 ) -> Result<Response, AppError> {
     let mode = state.mode();
     let launch = async {
-        let configs = super::matrix::roster_agents(&fields)?;
+        let configs = super::batch::roster_agents(&fields)?;
         let selected: HashSet<_> = fields
             .keys()
             .filter_map(|key| key.strip_prefix("task:"))

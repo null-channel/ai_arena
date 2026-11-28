@@ -15,17 +15,22 @@ pub(in crate::server) fn render_index_page(
     } else {
         "matrix-form"
     };
-    let tabs = [RunMode::Single, RunMode::Multi, RunMode::Matrix]
-        .into_iter()
-        .map(|tab| {
-            let current = if tab == mode {
-                " aria-current=\"page\""
-            } else {
-                ""
-            };
-            format!(r#"<a href="{}"{current}>{}</a>"#, tab.path(), tab.label())
-        })
-        .collect::<String>();
+    let tabs = [
+        RunMode::Single,
+        RunMode::Multi,
+        RunMode::Matrix,
+        RunMode::Braket,
+    ]
+    .into_iter()
+    .map(|tab| {
+        let current = if tab == mode {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        format!(r#"<a href="{}"{current}>{}</a>"#, tab.path(), tab.label())
+    })
+    .collect::<String>();
     let (activity_heading, activity_path) = match mode {
         RunMode::Single => (
             r#"<i class="live-dot" aria-hidden="true"></i>Live matches"#,
@@ -33,6 +38,7 @@ pub(in crate::server) fn render_index_page(
         ),
         RunMode::Multi => ("Batches", "/multi/activity"),
         RunMode::Matrix => ("Batches", "/matrix/activity"),
+        RunMode::Braket => ("Brackets", "/braket/activity"),
     };
     let content = format!(
         r#"

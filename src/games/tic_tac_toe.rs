@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Instant;
 
-use crate::agent::{AIAgent, MoveRequest, MoveResponse};
+use crate::agent::{AIAgent, MoveRequest};
 use crate::games::events::GameEvent;
 use crate::games::stats::{GameStats, TurnStats};
 
@@ -90,7 +90,7 @@ impl TicTacToe {
 
     pub async fn play_game(
         mut self,
-        agents: Vec<AIAgent>,
+        agents: &[AIAgent],
         observer: Option<tokio::sync::mpsc::Sender<GameEvent>>,
     ) -> TicTacToeResult {
         let start_time = Instant::now();
@@ -174,8 +174,6 @@ impl TicTacToe {
     }
 
     async fn execute_turn(&mut self, agent: &AIAgent, player: Player) -> Result<(), String> {
-        let turn_start = Instant::now();
-
         // Create game state JSON
         let state_json = self.state_to_json();
         let state_before = state_json.clone();
@@ -212,12 +210,11 @@ impl TicTacToe {
         println!("Move Request: {}, {:?}", agent.name(), move_request);
 
         // Get move from agent
-        let move_response: MoveResponse = agent
-            .execute_turn(&move_request)
+        let (move_response, time_taken) = self
+            .stats
+            .request_move(usize::from(player == Player::O), agent, &move_request)
             .await
             .map_err(|e| format!("Agent error: {}", e))?;
-
-        let time_taken = turn_start.elapsed();
 
         println!("Move Made: {}, {}", agent.name(), move_response.chosen_move);
         // Parse move

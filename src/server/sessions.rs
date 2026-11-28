@@ -6,7 +6,7 @@ use crate::{
     agent_config::AIAgentConfig,
     games::{
         events::GameEvent,
-        game::{Game, TestResult},
+        game::{DrawRule, Game, TestResult},
     },
     storage::{RunMetadata, StoredRun},
 };
@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 
 // Game session tracking
 pub struct GameSession {
+    pub(super) draw_rule: DrawRule,
     pub(super) mode: ArenaMode,
     pub game_type: String,
     pub game: Game,
@@ -29,6 +30,7 @@ pub struct GameSession {
 impl GameSession {
     pub(super) fn pending(game: Game, agents: Vec<AIAgentConfig>, mode: ArenaMode) -> Self {
         Self {
+            draw_rule: DrawRule::Allow,
             mode,
             game_type: game.name().to_owned(),
             game,
@@ -167,7 +169,7 @@ pub(super) async fn create_game_session(
 }
 
 pub(super) async fn run_session(state: AppState, game_id: String) {
-    let (game, agents, mode) = {
+    let (game, agents, mode, draw_rule) = {
         let mut games = state.games.lock().await;
         let Some(session) = games.get_mut(&game_id) else {
             return;
@@ -178,7 +180,12 @@ pub(super) async fn run_session(state: AppState, game_id: String) {
         }
 
         session.status = GameStatus::Running;
-        (session.game.clone(), session.agents.clone(), session.mode)
+        (
+            session.game.clone(),
+            session.agents.clone(),
+            session.mode,
+            session.draw_rule,
+        )
     };
 
     if let Err(error) = state.result_store(mode).mark_running(&game_id).await {
@@ -194,9 +201,13 @@ pub(super) async fn run_session(state: AppState, game_id: String) {
         secrets.clone()
     };
 
-    let game_future =
-        std::panic::AssertUnwindSafe(game.play_game(agents, Some(tx), Some(&secrets)))
-            .catch_unwind();
+    let game_future = std::panic::AssertUnwindSafe(game.play_with_draw_rule(
+        agents,
+        Some(tx),
+        Some(&secrets),
+        draw_rule,
+    ))
+    .catch_unwind();
     let record_events = async {
         while let Some(event) = rx.recv().await {
             if let Some(session) = state.games.lock().await.get_mut(&game_id) {

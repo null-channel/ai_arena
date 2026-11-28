@@ -1,6 +1,7 @@
 mod agent;
 mod agent_config;
 mod agents;
+mod bracket;
 mod csv_runner;
 mod games;
 mod secrets;
@@ -44,6 +45,8 @@ enum SecretsCommand {
     Set { key: String, value: String },
     /// Enable encryption for the secrets file
     Encrypt,
+    /// List all keys
+    List,
 }
 
 #[derive(clap::Args, Debug)]
@@ -144,6 +147,7 @@ async fn main() {
                     description: None,
                     repetition: Some(i + 1),
                     matrix_job_id: None,
+                    bracket_node: None,
                 };
                 let run_id = match store.create_run(&game, &agents, Some(metadata)).await {
                     Ok(run_id) => run_id,
@@ -271,6 +275,9 @@ async fn main() {
                         std::process::exit(1);
                     }
                     println!("Secrets file encrypted and saved.");
+                }
+                SecretsCommand::List => {
+                    eprintln!("Secret keys: \n{}", secrets_manager.list().unwrap());
                 }
             }
         }

@@ -1,8 +1,11 @@
+mod batch;
+mod bracket;
 mod error;
 mod games;
 mod kubebench;
 mod leaderboard;
 mod matrix;
+mod multi;
 mod router;
 mod runs;
 mod secrets;
