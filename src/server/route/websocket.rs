@@ -51,7 +51,7 @@ async fn handle_game_socket(socket: WebSocket, state: AppState, game_id: String)
         if !matches!(session.status, GameStatus::Pending)
             || matches!(
                 session.draw_rule,
-                crate::games::game::DrawRule::Braket { .. }
+                crate::games::game::DrawRule::Bracket { .. }
             )
         {
             let _ = sender

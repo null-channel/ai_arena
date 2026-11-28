@@ -34,8 +34,8 @@ pub(in crate::server) fn render_game_page(
         Some((mode, id)) if mode == "matrix" => {
             (format!("/matrix/{}", html_escape(&id)), "Matrix sessions")
         }
-        Some((mode, id)) if mode == "braket" => (
-            format!("/braket/{}", html_escape(&id)),
+        Some((mode, id)) if mode == "bracket" => (
+            format!("/bracket/{}", html_escape(&id)),
             "Tournament bracket",
         ),
         _ => ("/".into(), "Console"),

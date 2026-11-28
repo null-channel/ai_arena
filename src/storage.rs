@@ -461,7 +461,7 @@ impl RunStore {
             };
             let mut query = conn.prepare(
                 "SELECT id, metadata_json, status, winner, draw FROM runs
-                 WHERE matrix_job_id = ? AND batch_mode = 'braket' ORDER BY rowid",
+                 WHERE matrix_job_id = ? AND batch_mode = 'bracket' ORDER BY rowid",
             ).map_err(|e| e.to_string())?;
             let mut rows = query.query(params![bracket.id]).map_err(|e| e.to_string())?;
             let mut games = HashMap::<usize, Vec<SeriesGame>>::new();
@@ -492,7 +492,7 @@ impl RunStore {
         self.with_connection(move |conn| {
             ensure_schema(conn)?;
             // Older batches were all recorded as matrix jobs.
-            let sql = if mode == "braket" {
+            let sql = if mode == "bracket" {
                 "SELECT b.id, b.game_type, count(r.id), count(r.id) FILTER (WHERE r.status IN ('completed', 'error'))
                  FROM brackets b LEFT JOIN runs r ON r.matrix_job_id = b.id AND r.batch_mode = ?1
                  GROUP BY b.id, b.game_type, b.created_at ORDER BY b.created_at DESC, b.id"
@@ -526,7 +526,7 @@ impl RunStore {
                            max(coalesce(finished_at, created_at)) AS last_finish
                     FROM runs WHERE game_type = ?1 AND matrix_job_id IS NOT NULL
                           AND coalesce(batch_mode, 'matrix') = ?2
-                          AND (batch_mode IS DISTINCT FROM 'braket' OR matrix_job_id IN
+                          AND (batch_mode IS DISTINCT FROM 'bracket' OR matrix_job_id IN
                                (SELECT id FROM brackets WHERE status IN ('completed', 'error')))
                     GROUP BY matrix_job_id
                     HAVING count(*) = count(*) FILTER (WHERE status IN ('completed', 'error'))
@@ -846,7 +846,24 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
         ON CONFLICT (version) DO NOTHING;
         ",
     )
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?;
+    let migrate_bracket_mode: bool = conn
+        .query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 2)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|err| err.to_string())?;
+    if migrate_bracket_mode {
+        conn.execute_batch(
+            r#"UPDATE runs SET batch_mode = 'bracket',
+                   metadata_json = replace(metadata_json, '"source":"' || batch_mode || '"', '"source":"bracket"')
+               WHERE matrix_job_id IN (SELECT id FROM brackets) AND batch_mode <> 'bracket';
+               INSERT INTO schema_migrations (version, applied_at) VALUES (2, current_timestamp);"#,
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    Ok(())
 }
 
 fn finished_run_metrics(
@@ -970,6 +987,31 @@ mod tests {
         RunStore::new(
             std::env::temp_dir().join(format!("ai_arena_storage_test_{}.duckdb", Uuid::new_v4())),
         )
+    }
+
+    #[test]
+    fn migrates_existing_bracket_games_to_the_canonical_mode() {
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        conn.execute_batch(
+            r#"DELETE FROM schema_migrations WHERE version = 2;
+               INSERT INTO brackets VALUES ('cup', 'Chess', 1, '[]', '0', 'completed', NULL);
+               INSERT INTO runs (id, game_type, status, created_at, agents_json, game_config_json,
+                                 matrix_job_id, batch_mode, metadata_json)
+               VALUES ('game', 'Chess', 'completed', '0', '[]', '{}', 'cup', 'legacy',
+                       '{"source":"legacy","bracket_node":1}');"#,
+        )
+        .unwrap();
+        ensure_schema(&conn).unwrap();
+        let (mode, metadata): (String, String) = conn
+            .query_row("SELECT batch_mode, metadata_json FROM runs", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(mode, "bracket");
+        let metadata: RunMetadata = serde_json::from_str(&metadata).unwrap();
+        assert_eq!(metadata.source.as_deref(), Some("bracket"));
+        assert_eq!(metadata.bracket_node, Some(1));
     }
 
     fn test_agents() -> Vec<AIAgentConfig> {

@@ -8,7 +8,7 @@ pub(in crate::server) enum RunMode {
     Single,
     Multi,
     Matrix,
-    Braket,
+    Bracket,
 }
 
 impl RunMode {
@@ -17,7 +17,7 @@ impl RunMode {
             Self::Single => "/",
             Self::Multi => "/multi",
             Self::Matrix => "/matrix",
-            Self::Braket => "/braket",
+            Self::Bracket => "/bracket",
         }
     }
 
@@ -26,7 +26,7 @@ impl RunMode {
             Self::Single => "Single",
             Self::Multi => "Multi",
             Self::Matrix => "Matrix",
-            Self::Braket => "Braket",
+            Self::Bracket => "Bracket",
         }
     }
 }

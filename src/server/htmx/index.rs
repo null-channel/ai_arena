@@ -19,7 +19,7 @@ pub(in crate::server) fn render_index_page(
         RunMode::Single,
         RunMode::Multi,
         RunMode::Matrix,
-        RunMode::Braket,
+        RunMode::Bracket,
     ]
     .into_iter()
     .map(|tab| {
@@ -38,7 +38,7 @@ pub(in crate::server) fn render_index_page(
         ),
         RunMode::Multi => ("Batches", "/multi/activity"),
         RunMode::Matrix => ("Batches", "/matrix/activity"),
-        RunMode::Braket => ("Brackets", "/braket/activity"),
+        RunMode::Bracket => ("Brackets", "/bracket/activity"),
     };
     let content = format!(
         r#"

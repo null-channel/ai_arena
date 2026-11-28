@@ -27,7 +27,7 @@ pub enum Game {
 pub enum DrawRule {
     #[default]
     Allow,
-    Braket {
+    Bracket {
         higher_seed_seat: usize,
     },
 }
@@ -300,7 +300,7 @@ impl Game {
             }
         };
 
-        if let (DrawRule::Braket { higher_seed_seat }, [first, second]) =
+        if let (DrawRule::Bracket { higher_seed_seat }, [first, second]) =
             (draw_rule, agents.as_slice())
         {
             result.resolve_bracket_draw([first.name(), second.name()], higher_seed_seat);

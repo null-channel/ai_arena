@@ -18,12 +18,12 @@ use std::collections::HashMap;
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .nest(
-            "/braket",
-            batch_routes(RunMode::Braket, post(start_bracket), get(bracket_page)),
+            "/bracket",
+            batch_routes(RunMode::Bracket, post(start_bracket), get(bracket_page)),
         )
-        .route("/braket/{id}/nodes/{node}", get(bracket_node))
-        .route("/api/braket", post(start_bracket_api))
-        .route("/api/braket/{id}", get(bracket_status))
+        .route("/bracket/{id}/nodes/{node}", get(bracket_node))
+        .route("/api/bracket", post(start_bracket_api))
+        .route("/api/bracket/{id}", get(bracket_status))
 }
 
 async fn bracket_page(
@@ -64,7 +64,7 @@ async fn start_bracket(
         Ok(request) => create_bracket(&state, request).await,
         Err(error) => Err(AppError::BadRequest(error)),
     };
-    roster_response(&headers, RunMode::Braket, result)
+    roster_response(&headers, RunMode::Bracket, result)
 }
 
 async fn start_bracket_api(

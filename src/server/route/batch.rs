@@ -180,7 +180,7 @@ mod tests {
         for path in [
             "/multi",
             "/matrix",
-            "/braket",
+            "/bracket",
             "/matrix/start",
             "/round-robin/start",
         ] {

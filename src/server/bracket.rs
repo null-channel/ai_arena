@@ -139,14 +139,14 @@ impl Tournament {
                 bracket_node: Some(series.id),
                 repetition: Some(number),
                 matrix_job_id: Some(self.id.clone()),
-                ..RunMetadata::source("braket")
+                ..RunMetadata::source("bracket")
             };
             let id = store
                 .create_run(&self.game, &agents, Some(metadata))
                 .await?;
             let mut session = GameSession::pending(self.game.clone(), agents, self.mode);
             let higher_seed_side = usize::from(second < first);
-            session.draw_rule = DrawRule::Braket {
+            session.draw_rule = DrawRule::Bracket {
                 higher_seed_seat: pairing_side(number, higher_seed_side),
             };
             self.state.games.lock().await.insert(id.clone(), session);
@@ -259,7 +259,7 @@ mod tests {
         let response = app
             .clone()
             .oneshot(
-                Request::post("/api/braket")
+                Request::post("/api/bracket")
                     .header("content-type", "application/json")
                     .body(Body::from(body.to_string()))
                     .unwrap(),
@@ -317,10 +317,10 @@ mod tests {
                 response_text(response).await
             }
         };
-        let overview = page(format!("/braket/{id}")).await;
+        let overview = page(format!("/bracket/{id}")).await;
         assert!(overview.contains("Champion · #1 rock"));
         for series in bracket.rounds.iter().flatten() {
-            let path = format!("/braket/{id}/nodes/{}", series.id);
+            let path = format!("/bracket/{id}/nodes/{}", series.id);
             assert!(overview.contains(&format!("href=\"{path}\"")));
             let node = page(path).await;
             for game in &series.games {
@@ -334,10 +334,10 @@ mod tests {
             assert!(match_page.contains("Winner: scissors (time tiebreak"));
         }
         let match_page = page(format!("/games/{}", final_series.games[0].id)).await;
-        assert!(match_page.contains(&format!("href=\"/braket/{id}\"")));
-        assert!(page("/braket/activity".into()).await.contains(&id));
+        assert!(match_page.contains(&format!("href=\"/bracket/{id}\"")));
+        assert!(page("/bracket/activity".into()).await.contains(&id));
         assert!(
-            page("/braket/results?game=RockPaperScissors".into())
+            page("/bracket/results?game=RockPaperScissors".into())
                 .await
                 .contains(&id)
         );
@@ -358,7 +358,7 @@ mod tests {
         let app = build_router(test_state(), None);
         let setup = app
             .clone()
-            .oneshot(Request::get("/braket").body(Body::empty()).unwrap())
+            .oneshot(Request::get("/bracket").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(setup.status(), StatusCode::OK);

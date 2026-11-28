@@ -12,7 +12,7 @@ pub(in crate::server) fn render_batch_activity(
     batches: &[BatchSummary],
 ) -> String {
     if batches.is_empty() && tests.is_empty() {
-        let label = if mode == RunMode::Braket {
+        let label = if mode == RunMode::Bracket {
             "brackets"
         } else {
             "batches"

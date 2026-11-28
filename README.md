@@ -91,11 +91,11 @@ POST /api/matrix
 
 Poll `GET /api/matrix/{matrix_id}` for queued, running, completed, and failed counts.
 
-### Braket Runs
+### Bracket Runs
 
-Braket (`/braket`) runs a single-elimination tournament. Roster order determines seeding and the highest seeds receive first-round byes when needed. Choose an odd best-of length for each pairing. A best of five ends as soon as one agent wins three games. Agents alternate seats between games.
+Bracket (`/bracket`) runs a single-elimination tournament. Roster order determines seeding and the highest seeds receive first-round byes when needed. Choose an odd best-of length for each pairing. A best of five ends as soon as one agent wins three games. Agents alternate seats between games.
 
-Open a pairing in the bracket to see its score, watch a game, or replay a finished game. Recorded brackets remain available after a restart. All games are eligible. In Braket, a drawn game awards one win to the agent with the lower cumulative response time for that game, including retries. If the totals are exactly equal, the higher seed wins. Other run modes keep their normal draw rules.
+Open a pairing in the bracket to see its score, watch a game, or replay a finished game. Recorded brackets remain available after a restart. All games are eligible. In a bracket, a drawn game awards one win to the agent with the lower cumulative response time for that game, including retries. If the totals are exactly equal, the higher seed wins. Other run modes keep their normal draw rules.
 
 ### Web Server
 
@@ -227,8 +227,8 @@ The web UI keeps active sessions in memory for live polling, then reads complete
 - `GET /api/runs/{id}/events` — ordered persisted turns
 - `POST /api/matrix` — start a bounded-parallel matrix job
 - `GET /api/matrix/{id}` — matrix progress and child run IDs
-- `POST /api/braket` — start a tournament with `game_type`, `agents`, odd `best_of`, and optional `concurrency_limit`
-- `GET /api/braket/{id}` — rounds, pairings, scores, and child run IDs
+- `POST /api/bracket` — start a tournament with `game_type`, `agents`, odd `best_of`, and optional `concurrency_limit`
+- `GET /api/bracket/{id}` — rounds, pairings, scores, and child run IDs
 - `GET /api/leaderboard?game=Chess` — model wins, losses, draws, turn-quality aggregates, and head-to-head records for one game. Omit `game` for combined rankings.
 - `GET /api/secrets` — list secret profile names
 - `WS /ws/games/{id}` — watch a pending game run

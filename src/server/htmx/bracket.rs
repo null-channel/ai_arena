@@ -51,7 +51,7 @@ pub(in crate::server) fn render_bracket(
     b: &Bracket,
     selected: Option<&Series>,
 ) -> String {
-    let path = format!("/braket/{}", html_escape(&b.id));
+    let path = format!("/bracket/{}", html_escape(&b.id));
     let url = selected.map_or_else(|| path.clone(), |s| format!("{path}/nodes/{}", s.id));
     let poll = if b.status == "running" {
         format!(
@@ -68,10 +68,10 @@ pub(in crate::server) fn render_bracket(
         )
         .unwrap();
     } else {
-        html.push_str(r#"<a class="back-link" href="/braket">← Braket setup</a>"#);
+        html.push_str(r#"<a class="back-link" href="/bracket">← Bracket setup</a>"#);
     }
     write!(html, r#"<header class="page-heading"><h1>{} · {}</h1><p>{} · Best of {} · {} entrants</p></header><section class="panel"><div class="bracket-scroll"><div id="bracket-view"{poll}>"#,
-        selected.map_or_else(|| "Braket".into(), |s| format!("Pairing {}", s.id)), html_escape(&b.game_type),
+        selected.map_or_else(|| "Bracket".into(), |s| format!("Pairing {}", s.id)), html_escape(&b.game_type),
         recording.run_label(), b.best_of, b.models.len()).unwrap();
     if let Some(error) = &b.error {
         write!(
@@ -160,5 +160,5 @@ pub(in crate::server) fn render_bracket(
         html.push_str("</div>");
     }
     html.push_str("</div></div></section></main>");
-    layout(arena, "Braket", "/", &html)
+    layout(arena, "Bracket", "/", &html)
 }

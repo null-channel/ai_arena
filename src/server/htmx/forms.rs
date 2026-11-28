@@ -10,7 +10,11 @@ const GAMES: &[(&str, &str, &str)] = &[
     ("RockPaperScissors", "Rock paper scissors", "✂"),
     ("Chess", "Chess", "♞"),
     ("Checkers", "Checkers", "⛀"),
-    ("Battleship", "Battleship", "⚓"),
+    (
+        "Battleship",
+        "Battleship",
+        r#"<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"/><path d="M12 7v14M8 10h8M3 14c0 4 5 7 9 7s9-3 9-7M3 17v-3h3m12 0h3v3"/></svg>"#,
+    ),
 ];
 
 pub(super) fn game_label(game: &str) -> &str {
@@ -73,7 +77,7 @@ pub(in crate::server) fn render_form(
     let (action, target, launch) = match mode {
         RunMode::Single => ("/games/start", "start-form", "Start match"),
         RunMode::Multi => ("/multi", "matrix-form", "Start multi"),
-        RunMode::Braket => ("/braket", "matrix-form", "Start braket"),
+        RunMode::Bracket => ("/bracket", "matrix-form", "Start bracket"),
         RunMode::Matrix => ("/matrix", "matrix-form", "Start matrix"),
     };
     let mut html = format!(
@@ -86,9 +90,9 @@ pub(in crate::server) fn render_form(
         RunMode::Single => "/history/summary",
         RunMode::Multi => "/multi/results",
         RunMode::Matrix => "/matrix/results",
-        RunMode::Braket => "/braket/results",
+        RunMode::Bracket => "/bracket/results",
     };
-    let bracket = mode == RunMode::Braket;
+    let bracket = mode == RunMode::Bracket;
     html.push_str(&format!(r##"<fieldset><legend>Game type</legend><div class="game-options" hx-get="{results_path}" hx-trigger="change, every 10s" hx-target="#recent-results" hx-include="find input:checked" hx-sync="this:replace">"##));
     for &(value, label, icon) in GAMES {
         let checked = if defaults.game_type == value {
@@ -99,9 +103,6 @@ pub(in crate::server) fn render_form(
         html.push_str(&format!(r#"<label class="radio-card"><input type="radio" name="game_type" value="{value}" {checked}><span><i aria-hidden="true">{icon}</i>{label}</span></label>"#));
     }
     html.push_str("</div></fieldset>");
-    if bracket {
-        html.push_str(r#"<p class="notice">On a draw, the agent with the lower total response time wins. Equal times favor the higher seed.</p>"#);
-    }
     let roster = bracket || mode == RunMode::Matrix;
     if mode != RunMode::Single {
         let (repetitions, concurrency) = counts.unwrap_or(if roster { (3, 4) } else { (10, 4) });
@@ -119,10 +120,7 @@ pub(in crate::server) fn render_form(
             <label>Concurrent matches<input name="concurrency_limit" type="number" min="1" max="32" value="{concurrency}" required></label>
         </div></fieldset>"#, mode.label()));
     }
-    let legend = if roster { "Agent roster" } else { "Agents" };
-    html.push_str(&format!(
-        r#"<fieldset><legend>{legend}</legend><div class="form-grid" id="agent-list">"#
-    ));
+    html.push_str(r#"<fieldset><legend>Agents</legend><div class="form-grid" id="agent-list">"#);
     for (prefix, player, agent) in [
         (
             if roster { "slot1" } else { "agent_one" },
