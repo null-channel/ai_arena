@@ -1,9 +1,9 @@
 use super::private_response;
 use crate::server::{
     error::AppError,
-    htmx::layout,
+    htmx::{layout, secret_select},
     state::AppState,
-    toolbench::{Progress, Report, Run, Settings, Status, catalog},
+    toolbench::{Progress, Report, Run, Settings, Status, catalog, legacy_profiles},
 };
 use askama::Template;
 use axum::{
@@ -14,6 +14,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use std::collections::HashMap;
 use uuid::Uuid;
 
 pub(super) fn routes() -> Router<AppState> {
@@ -34,6 +35,9 @@ struct Setup<'a> {
     presets: &'a [String],
     providers: &'a [&'a str],
     catalog_error: String,
+    key_error: bool,
+    run_key: String,
+    provider_keys: Vec<(&'a str, String)>,
 }
 
 #[derive(Template)]
@@ -66,6 +70,37 @@ async fn setup(
             format!("Could not read the model list: {error}"),
         ),
     };
+    let keys = state.toolbench.named_keys().await;
+    let key_error = keys.is_err();
+    let mut keys = keys.unwrap_or_default();
+    let run_key = settings
+        .profiles
+        .iter()
+        .find(|s| !s.contains('='))
+        .map(String::as_str);
+    let provider_keys = catalog::PROVIDERS
+        .iter()
+        .map(|&provider| {
+            let current = settings
+                .profiles
+                .iter()
+                .filter_map(|s| s.split_once('='))
+                .find(|&(p, _)| p == provider)
+                .map(|(_, key)| key);
+            (
+                provider,
+                secret_select(
+                    &format!("key_{provider}"),
+                    &keys,
+                    current,
+                    "Use run default",
+                    false,
+                ),
+            )
+        })
+        .collect();
+    // Toolbench interprets '=' in a run-wide argument as a provider override.
+    keys.retain(|key| !key.contains('='));
     let content = Setup {
         runs: &runs,
         settings,
@@ -73,6 +108,9 @@ async fn setup(
         presets: &presets,
         providers: catalog::PROVIDERS,
         catalog_error,
+        key_error,
+        run_key: secret_select("run_key", &keys, run_key, "Toolbench defaults", false),
+        provider_keys,
     }
     .render()
     .map_err(internal)?;
@@ -122,10 +160,51 @@ async fn history(
     )))
 }
 
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct LaunchForm {
+    models: String,
+    subset: String,
+    server: String,
+    profiles: String,
+    run_key: String,
+    lite: bool,
+    dry_run: bool,
+    #[serde(flatten)]
+    provider_fields: HashMap<String, String>,
+}
+
+impl LaunchForm {
+    fn into_settings(self) -> Settings {
+        let mut profiles = legacy_profiles(&self.profiles);
+        if !self.run_key.is_empty() {
+            profiles.push(self.run_key);
+        }
+        for provider in catalog::PROVIDERS {
+            if let Some(key) = self
+                .provider_fields
+                .get(&format!("key_{provider}"))
+                .filter(|s| !s.is_empty())
+            {
+                profiles.push(format!("{provider}={key}"));
+            }
+        }
+        Settings {
+            profiles,
+            models: self.models,
+            subset: self.subset,
+            server: self.server,
+            lite: self.lite,
+            dry_run: self.dry_run,
+        }
+    }
+}
+
 async fn start(
     State(state): State<AppState>,
-    Form(settings): Form<Settings>,
+    Form(form): Form<LaunchForm>,
 ) -> Result<Response, AppError> {
+    let settings = form.into_settings();
     match state.toolbench.start(settings.clone(), state.mode()).await {
         Ok(id) => Ok(Redirect::to(&format!("/toolbench/{id}")).into_response()),
         Err(error) => Ok((
@@ -181,4 +260,66 @@ async fn detail(
 
 fn internal(error: impl std::fmt::Display) -> AppError {
     AppError::Internal(error.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use crate::server::{
+        route::build_router,
+        test::{response_text, test_state},
+    };
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use std::{fs, os::unix::fs::PermissionsExt};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn key_dropdowns_list_named_keys_and_restore_provider_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = test_state();
+        state.toolbench.results = dir.path().join("results");
+        state.toolbench.binary = dir.path().join("toolbench");
+        fs::write(
+            &state.toolbench.binary,
+            r#"#!/bin/sh
+[ "$*" = "secrets list" ] || exit 1
+echo 'stored keys (select one at run time with --secret <name>):'
+echo '  shared'
+echo '  team&work'
+echo '  spare'
+echo "legacy per-provider keys (used as that provider's default):"
+echo '  legacy.api_key'
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&state.toolbench.binary, fs::Permissions::from_mode(0o700)).unwrap();
+        let app = build_router(state, None);
+        let response = app
+            .oneshot(
+                Request::post("/toolbench")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(
+                        "models=invalid&run_key=shared&key_openai=team%26work",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = response_text(response).await;
+        for (field, key) in [("run_key", "shared"), ("key_openai", "team&amp;work")] {
+            let select = body
+                .split_once(&format!(r#"<select name="{field}">"#))
+                .unwrap()
+                .1
+                .split_once("</select>")
+                .unwrap()
+                .0;
+            assert!(select.contains(r#"<option value="spare">spare</option>"#));
+            assert!(select.contains(&format!(r#"<option value="{key}" selected>{key}</option>"#)));
+        }
+        assert!(!body.contains("legacy.api_key"));
+    }
 }

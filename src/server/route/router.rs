@@ -115,7 +115,7 @@ async fn index_page(State(state): State<AppState>) -> Html<String> {
 }
 
 pub(super) async fn console_page(state: AppState, mode: RunMode) -> Html<String> {
-    let profiles = state.secrets.lock().await.list_profiles();
+    let profiles = state.secrets.lock().await.key_names();
     let defaults = state.form_defaults.lock().await.clone();
     let activity = if mode == RunMode::Single {
         htmx::render_games_fragment(&live_game_summaries(&state).await)

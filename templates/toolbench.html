@@ -31,7 +31,14 @@
                 </details>
             </fieldset>
             <label>Families (comma-separated) <input name="subset" placeholder="All families" value="{{ settings.subset }}"></label>
-            <label>Key profiles <input name="profiles" placeholder="Toolbench defaults" value="{{ settings.profiles }}"></label>
+            <fieldset data-key-profiles>
+                <legend>Key profiles</legend>
+                {% if key_error %}<p class="notice failure" role="status">Could not load Toolbench’s named keys.</p>{% endif %}
+                <label>Run default {{ run_key|safe }}</label>
+                <details><summary>Per-provider keys</summary><div class="form-grid">
+                    {% for (provider, select) in provider_keys %}<label>{{ provider }} {{ select|safe }}</label>{% endfor %}
+                </div></details>
+            </fieldset>
             <label data-ollama-endpoint>Ollama endpoint <input name="server" type="url" placeholder="Default endpoint" value="{{ settings.server }}"></label>
             <label class="check-option"><input type="checkbox" name="lite" value="true"{% if settings.lite %} checked{% endif %}> Lite tool set</label>
             <label class="check-option"><input type="checkbox" name="dry_run" value="true"{% if settings.dry_run %} checked{% endif %}> Offline mock</label>

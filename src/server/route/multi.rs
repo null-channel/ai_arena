@@ -57,7 +57,7 @@ async fn start_multi(
         },
         Err(error) => error,
     };
-    let profiles = state.secrets.lock().await.list_profiles();
+    let profiles = state.secrets.lock().await.key_names();
     (
         StatusCode::BAD_REQUEST,
         Html(htmx::render_form(

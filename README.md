@@ -160,7 +160,7 @@ Practice reports stay in memory. With **Save results** checked, reports go to th
 
 ### Tool Calling
 
-Open **Tool Calling** at `/toolbench`. Use **Add model** to build a comparison. Choose **Custom model** to add a model once or save it to the picker for future runs. **Edit model IDs** accepts a pasted list of `provider:model` names. Select **Offline mock** to exercise the runner without provider calls. An empty family filter selects the whole dataset. Key profiles use toolbench's named keys (for example `openai=work,anthropic=personal`), with its usual provider environment variables as the fallback. Unattended runs require credentials that toolbench can read without prompting.
+Open **Tool Calling** at `/toolbench`. Use **Add model** to build a comparison. Choose **Custom model** to add a model once or save it to the picker for future runs. **Edit model IDs** accepts a pasted list of `provider:model` names. Select **Offline mock** to exercise the runner without provider calls. An empty family filter selects the whole dataset. Under **Key profiles**, choose a named Toolbench key for the run or select a different key for each provider. Adding a model selects the first key whose name starts with its provider, ignoring case. You can override that choice or select **Use run default**. Unattended runs require credentials that toolbench can read without prompting.
 
 Each launch runs the sibling `toolbench run` with uploads disabled. Open a run to see progress, per-model accuracy and failure counts, and the expected and selected tools for each case. Benchmark history survives server restarts.
 

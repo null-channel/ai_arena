@@ -184,11 +184,6 @@ pub(in crate::server) fn render_agent(
             .as_deref()
             .unwrap_or("http://localhost:11434"),
     );
-    let profile = html_escape(agent.secret_profile.as_deref().unwrap_or(""));
-    let profiles = profiles
-        .iter()
-        .map(|name| format!(r#"<option value="{}"></option>"#, html_escape(name)))
-        .collect::<String>();
     let remove = if roster {
         r#"<button type="button" class="roster-action" data-remove-agent disabled>Remove</button>"#
     } else {
@@ -197,7 +192,14 @@ pub(in crate::server) fn render_agent(
     let temperature = agent.temp;
     let (temp_hidden, temp_disabled) = field_state(agent.kind.supports_temperature(&agent.model));
     let (endpoint_hidden, endpoint_disabled) = field_state(agent.kind == AgentKind::Ollama);
-    let (profile_hidden, profile_disabled) = field_state(agent.kind != AgentKind::Ollama);
+    let (profile_hidden, _) = field_state(agent.kind != AgentKind::Ollama);
+    let profile_select = secret_select(
+        &format!("{prefix}_secret_profile"),
+        profiles,
+        agent.secret_profile.as_deref(),
+        "Environment default",
+        agent.kind == AgentKind::Ollama,
+    );
     format!(
         r#"<section class="agent-card" data-agent>
         <div class="session-top"><h3><span class="player-token p{player}" data-seat aria-hidden="true">{player}</span> Agent <span data-seat>{player}</span></h3>{remove}</div>
@@ -207,12 +209,45 @@ pub(in crate::server) fn render_agent(
         <label data-field="temperature"{temp_hidden}>Temperature<input name="{prefix}_temp" type="number" min="0" max="2" step="any" value="{temperature}" required{temp_disabled}></label>
         <label data-field="endpoint"{endpoint_hidden}>Ollama endpoint<input type="url" name="{prefix}_api_endpoint" value="{endpoint}" required{endpoint_disabled}></label>
         <details><summary>Advanced settings</summary>
-            <label data-field="profile"{profile_hidden}>Secret profile<input name="{prefix}_secret_profile" list="{prefix}-profiles" value="{profile}" placeholder="Environment default"{profile_disabled}></label>
-            <datalist id="{prefix}-profiles">{profiles}</datalist>
+            <label data-field="profile"{profile_hidden}>Secret profile{profile_select}</label>
             <label>Prompt file<input name="{prefix}_prompt_file" value="{prompt}" placeholder="/path/to/instructions.txt"></label>
         </details>
     </section>"#
     )
+}
+
+pub(in crate::server) fn secret_select(
+    name: &str,
+    keys: &[String],
+    current: Option<&str>,
+    default_label: &str,
+    disabled: bool,
+) -> String {
+    let name = html_escape(name);
+    let default_label = html_escape(default_label);
+    let disabled = if disabled { " disabled" } else { "" };
+    let mut html =
+        format!(r#"<select name="{name}"{disabled}><option value="">{default_label}</option>"#);
+    // A configured profile can also be a short alias or an environment key.
+    let extra = current.filter(|key| !key.is_empty() && !keys.iter().any(|name| name == key));
+    for key in keys.iter().map(String::as_str).chain(extra) {
+        let configured_only = if Some(key) == extra {
+            " data-configured-only"
+        } else {
+            ""
+        };
+        let selected = if Some(key) == current {
+            " selected"
+        } else {
+            ""
+        };
+        let key = html_escape(key);
+        html.push_str(&format!(
+            r#"<option value="{key}"{selected}{configured_only}>{key}</option>"#
+        ));
+    }
+    html.push_str("</select>");
+    html
 }
 
 fn field_state(available: bool) -> (&'static str, &'static str) {

@@ -89,20 +89,29 @@ document.addEventListener('DOMContentLoaded', () => {
     setInterval(refresh, 3000);
 });
 
+function firstProviderSecret(select, provider) {
+    const prefix = provider.toLowerCase();
+    return Array.from(select.options).find(option =>
+        !option.hasAttribute('data-configured-only') &&
+        option.value.toLowerCase().replace(/^secrets\./, '').startsWith(prefix)
+    )?.value ?? '';
+}
+
 function updateAgent(card, providerChanged) {
     const option = card.querySelector('[data-provider]').selectedOptions[0];
     const model = card.querySelector('[data-model-input]');
+    const local = option.value === 'Ollama';
     if (providerChanged) {
         const suggestions = option.dataset.models.split(' ');
         card.querySelector('[data-model-list]').replaceChildren(...suggestions.map(id => new Option(id, id)));
         model.value = suggestions[0];
-        card.querySelector('[data-field="profile"] input').value = '';
+        const secret = card.querySelector('[data-field="profile"] select');
+        secret.value = local ? '' : firstProviderSecret(secret, option.value);
     }
 
     // A family entry includes its YYYY-MM-DD snapshots.
     const family = model.value.trim().replace(/-\d{4}-\d{2}-\d{2}$/, '');
     const supported = option.dataset.temperature.split(' ').filter(Boolean);
-    const local = option.value === 'Ollama';
     const fields = {
         temperature: supported.includes('*') || supported.includes(family),
         endpoint: local,
@@ -111,7 +120,7 @@ function updateAgent(card, providerChanged) {
     for (const [name, enabled] of Object.entries(fields)) {
         const field = card.querySelector(`[data-field="${name}"]`);
         field.hidden = !enabled;
-        field.querySelector('input').disabled = !enabled;
+        field.querySelector('input, select').disabled = !enabled;
     }
 }
 
@@ -235,7 +244,7 @@ function updateBenchForm(form) {
     const models = form.elements.models.value.split(/[\s,]+/).filter(Boolean);
     const ollama = models.length > 0 && models.every(model => /^ollama:/i.test(model));
     form.elements.models.disabled = mock;
-    form.elements.profiles.disabled = mock;
+    form.querySelector('[data-key-profiles]').disabled = mock;
     form.querySelector('.bench-models').disabled = mock;
     form.querySelector('[data-add-model]').setCustomValidity(
         !mock && models.length === 0 ? 'Add at least one model or select Offline mock.' : ''
@@ -255,6 +264,26 @@ function initBenchModels(form) {
     const feedback = custom.querySelector('[data-model-feedback]');
     const input = form.elements.models;
     const selected = () => new Set(input.value.split(/[\s,]+/).filter(Boolean));
+    const runKey = form.elements.run_key;
+    const providerKeys = Array.from(form.querySelectorAll('[data-key-profiles] select[name^="key_"]'));
+    const modelProviders = models => new Set(Array.from(models, model => model.split(':', 1)[0].toLowerCase()));
+    const initialProviders = modelProviders(selected());
+    // A validation response restores submitted choices, including "Use run default".
+    const manualKeys = new Set(providerKeys.filter(key => key.value || initialProviders.has(key.name.slice(4))));
+
+    function updateKeys(models) {
+        const providers = modelProviders(models);
+        for (const key of providerKeys) {
+            if (manualKeys.has(key)) continue;
+            const provider = key.name.slice(4);
+            key.value = !runKey.value && providers.has(provider) ? firstProviderSecret(key, provider) : '';
+        }
+    }
+
+    form.addEventListener('change', event => {
+        if (providerKeys.includes(event.target)) manualKeys.add(event.target);
+        if (event.target === runKey) updateKeys(selected());
+    });
 
     function render() {
         const models = selected();
@@ -276,6 +305,7 @@ function initBenchModels(form) {
             chips.append(item);
         }
         for (const option of presets.children) option.disabled = models.has(option.value);
+        updateKeys(models);
         updateBenchForm(form);
     }
 

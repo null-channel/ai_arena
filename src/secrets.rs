@@ -197,8 +197,7 @@ impl SecretsManager {
         match self.mode {
             SecretMode::Env => Some("Not supported in Env mode.".to_string()),
             SecretMode::Secret => {
-                let mut keys = Vec::new();
-                Self::collect_keys(&self.secrets, "", &mut keys);
+                let keys = self.key_names();
                 if keys.is_empty() {
                     None
                 } else {
@@ -206,6 +205,12 @@ impl SecretsManager {
                 }
             }
         }
+    }
+
+    pub fn key_names(&self) -> Vec<String> {
+        let mut keys = Vec::new();
+        Self::collect_keys(&self.secrets, "", &mut keys);
+        keys
     }
 
     /// Walk nested tables, recording the dotted path of every non-table value.

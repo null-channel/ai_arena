@@ -41,9 +41,34 @@ pub(super) struct Settings {
     pub models: String,
     pub subset: String,
     pub server: String,
-    pub profiles: String,
+    #[serde(deserialize_with = "deserialize_profiles")]
+    pub profiles: Vec<String>,
     pub lite: bool,
     pub dry_run: bool,
+}
+
+// Older run records stored the CLI arguments in one comma-separated string.
+fn deserialize_profiles<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Profiles {
+        Legacy(String),
+        Names(Vec<String>),
+    }
+    Ok(match Profiles::deserialize(input)? {
+        Profiles::Legacy(csv) => legacy_profiles(&csv),
+        Profiles::Names(names) => names,
+    })
+}
+
+pub(super) fn legacy_profiles(csv: &str) -> Vec<String> {
+    csv.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 impl Settings {
@@ -188,6 +213,30 @@ impl Default for Toolbench {
 }
 
 impl Toolbench {
+    pub async fn named_keys(&self) -> io::Result<Vec<String>> {
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            Command::new(&self.binary)
+                .args(["secrets", "list"])
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await??;
+        if !output.status.success() {
+            return Err(io::Error::other("Toolbench could not list its keys"));
+        }
+        // Only the named-key section accepts explicit --secret selections.
+        let text = String::from_utf8_lossy(&output.stdout);
+        Ok(text
+            .lines()
+            .skip_while(|line| !line.starts_with("stored keys ("))
+            .skip(1)
+            .map_while(|line| line.strip_prefix("  "))
+            .map(str::to_owned)
+            .collect())
+    }
+
     pub async fn start(&self, settings: Settings, mode: ArenaMode) -> Result<Uuid, String> {
         settings.validate()?;
         let data = fs::canonicalize(&self.data).await.map_err(|_| {
@@ -233,12 +282,7 @@ impl Toolbench {
             for model in settings.models() {
                 command.arg("--model").arg(model);
             }
-            for profile in settings
-                .profiles
-                .split(',')
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-            {
+            for profile in &settings.profiles {
                 command.arg("--secret").arg(profile);
             }
             if !settings.server.trim().is_empty() {

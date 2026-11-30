@@ -57,7 +57,7 @@ async fn setup(
     selection: String,
     matrix: bool,
 ) -> Result<Html<String>, AppError> {
-    let profiles = state.secrets.lock().await.list_profiles();
+    let profiles = state.secrets.lock().await.key_names();
     let (tasks, error) = match state.kubebench.catalog().await {
         Ok(tasks) => (tasks, error),
         Err(reason) => (Vec::new(), reason),

@@ -150,7 +150,7 @@ fn clean_optional(value: Option<String>) -> Option<String> {
 
 async fn start_form_fragment(State(state): State<AppState>) -> Html<String> {
     let secrets = state.secrets.lock().await;
-    let profiles = secrets.list_profiles();
+    let profiles = secrets.key_names();
     drop(secrets);
     let defaults = state.form_defaults.lock().await.clone();
     Html(htmx::render_start_form(&profiles, &defaults, None))
@@ -212,7 +212,7 @@ async fn start_game_from_form(
         },
         Err(message) => message,
     };
-    let profiles = state.secrets.lock().await.list_profiles();
+    let profiles = state.secrets.lock().await.key_names();
     (
         StatusCode::BAD_REQUEST,
         Html(htmx::render_start_form(
@@ -305,9 +305,16 @@ mod tests {
 
     #[tokio::test]
     async fn defaults_endpoint_updates_next_form_render() {
-        let app = build_router(test_state(), None);
+        let state = test_state();
+        state
+            .secrets
+            .lock()
+            .await
+            .set("secrets.gemini.dev.api_key", "private-test-value")
+            .unwrap();
+        let app = build_router(state, None);
         let body = Body::from(
-            "game_type=Chess&agent_one_kind=Ollama&agent_one_model=llama-updated&agent_one_temp=0.3&agent_one_seed=11&agent_one_api_endpoint=http%3A%2F%2F127.0.0.1%3A11434&agent_two_kind=Gemini&agent_two_model=gemini-updated&agent_two_temp=0.5&agent_two_seed=12&agent_two_secret_profile=gemini.dev",
+            "game_type=Chess&agent_one_kind=Ollama&agent_one_model=llama-updated&agent_one_temp=0.3&agent_one_seed=11&agent_one_api_endpoint=http%3A%2F%2F127.0.0.1%3A11434&agent_two_kind=Gemini&agent_two_model=gemini-updated&agent_two_temp=0.5&agent_two_seed=12&agent_two_secret_profile=secrets.gemini.dev.api_key",
         );
         let response = app
             .clone()
@@ -337,6 +344,9 @@ mod tests {
         assert!(body.contains("value=\"Chess\" checked"));
         assert!(body.contains("value=\"llama-updated\""));
         assert!(body.contains("value=\"gemini-updated\""));
+        assert!(body.contains(r#"<select name="agent_one_secret_profile" disabled>"#));
+        assert!(body.contains(r#"<select name="agent_two_secret_profile"><option value="">Environment default</option><option value="secrets.gemini.dev.api_key" selected>secrets.gemini.dev.api_key</option></select>"#));
+        assert!(!body.contains("private-test-value"));
     }
 
     #[tokio::test]

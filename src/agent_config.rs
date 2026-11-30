@@ -164,19 +164,24 @@ pub fn build_agent(
     let provider = format!("{:?}", cfg.agent).to_ascii_lowercase();
     let profile = cfg.secret_profile.as_deref().unwrap_or("default");
     let env_key = format!("{}_API_KEY", provider.to_ascii_uppercase());
-    let key = [
+    // Explicit selections are exact key paths; older configs can use provider-relative aliases.
+    let profile_paths = [
         format!("secrets.{provider}.{profile}.api_key"),
         format!("{provider}.{profile}.api_key"),
         format!("secrets.{provider}.{profile}"),
         format!("{provider}.{profile}"),
-        profile.to_owned(),
-    ]
-    .iter()
-    .find_map(|path| secrets.get(path))
-    .or_else(|| std::env::var(&env_key).ok())
-    .ok_or_else(|| {
-        format!("No {provider} key for profile {profile}. Check Arena secrets or {env_key}.")
-    })?;
+    ];
+    let key = cfg
+        .secret_profile
+        .as_deref()
+        .into_iter()
+        .chain(profile_paths.iter().map(String::as_str))
+        .chain(cfg.secret_profile.is_none().then_some("default"))
+        .find_map(|path| secrets.get(path))
+        .or_else(|| std::env::var(&env_key).ok())
+        .ok_or_else(|| {
+            format!("No {provider} key for profile {profile}. Check Arena secrets or {env_key}.")
+        })?;
     let temperature = cfg
         .agent
         .supports_temperature(&cfg.model)
