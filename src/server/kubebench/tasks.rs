@@ -321,16 +321,18 @@ mod tests {
     async fn catalog_loads_external_checks_and_snapshots_a_launch() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom.json");
-        let mut definition: Value = serde_json::from_str(include_str!(
-            "../../../examples/kubebench/example-quota.json"
-        ))
-        .unwrap();
+        let mut definition = json!({
+            "title": "Quota fixture",
+            "goal": "Update the quota.",
+            "resources": [{"kind":"ResourceQuota", "metadata":{"name":"fixture"}}],
+            "checks": [{"check":"field", "kind":"ResourceQuota", "name":"fixture",
+                "path":"/hard", "equals":{"services":"4","pods":"6"}}]
+        });
         fs::write(&path, definition.to_string()).await.unwrap();
         let original = load(dir.path()).await.unwrap().pop().unwrap();
         assert_eq!(original.id, "custom");
-        let observed = [
-            json!({"kind":"ResourceQuota","name":"example-capacity","hard":{"services":"4","pods":"6"}}),
-        ];
+        let observed =
+            [json!({"kind":"ResourceQuota","name":"fixture","hard":{"services":"4","pods":"6"}})];
         assert!(original.grade(&observed).0);
 
         definition["checks"][0]["equals"]["services"] = json!("5");

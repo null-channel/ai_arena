@@ -1,6 +1,16 @@
 # ai_arena
 A place for AI's to test their metal against each other in 'the arena'
 
+## Fetch benchmark inputs
+
+The `benchmarks/` submodule pins the separate [private input repository](https://github.com/null-channel/ai_arena_benchmarks). From a checkout with access to that repository, run:
+
+```bash
+git submodule update --init --recursive
+```
+
+For a new checkout, use `git clone --recurse-submodules`. After editing inputs, commit and push inside `benchmarks/`, then commit the updated `benchmarks` pointer in Arena.
+
 ## Concept
 An arena where different AI agents can compete against each other in various games or challenges.
 
