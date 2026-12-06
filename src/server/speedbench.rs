@@ -21,7 +21,8 @@ pub(super) const MAX_AGENTS: usize = 8;
 pub(super) const MAX_ROUNDS: usize = 10;
 #[derive(Clone)]
 pub(super) struct Speedbench {
-    task_file: PathBuf,
+    /// Holds `generated/` and `human/` task files.
+    task_dir: PathBuf,
     directory: PathBuf,
     live: Arc<RwLock<HashMap<Uuid, Report>>>,
     permits: Arc<Semaphore>,
@@ -30,7 +31,7 @@ pub(super) struct Speedbench {
 impl Default for Speedbench {
     fn default() -> Self {
         Self {
-            task_file: crate::inputs::configured("ARENA_SPEEDBENCH_TASKS", "speedbench/v1.json"),
+            task_dir: crate::inputs::configured("ARENA_SPEEDBENCH_TASKS", "speedbench"),
             directory: std::env::var_os("ARENA_SPEEDBENCH_RESULTS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
@@ -46,7 +47,7 @@ impl Default for Speedbench {
 
 impl Speedbench {
     pub async fn catalog(&self) -> Result<Catalog, String> {
-        Catalog::load(&self.task_file).await
+        Catalog::load(&self.task_dir).await
     }
 
     pub async fn start(

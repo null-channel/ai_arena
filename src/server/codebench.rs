@@ -2,6 +2,7 @@ mod grader;
 
 use super::state::ArenaMode;
 use crate::agent::{AIAgent, MoveRequest};
+use crate::inputs::{Origin, no_tests, origin_dirs, sorted_entries};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -22,13 +23,33 @@ pub(super) struct Review {
     pub updated: DateTime<Utc>,
 }
 
+/// One CodeBench task: a sub-directory of `generated/` or `human/` holding
+/// `task.txt` (the prompt; its first line is the title) and `checks.json`.
+#[derive(Clone)]
+pub(super) struct Task {
+    pub id: String,
+    pub title: String,
+    pub origin: Origin,
+    pub prompt: String,
+    dir: PathBuf,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Report {
     pub id: Uuid,
     pub started: DateTime<Utc>,
     pub model: String,
     pub mode: ArenaMode,
+    /// The prompt given to the model.
     pub task: String,
+    /// Saved reports from before the task catalog ran its only task, which
+    /// was generated and had no recorded id or title.
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub origin: Origin,
     pub running: bool,
     pub status: String,
     pub submission: Option<Submission>,
@@ -36,8 +57,19 @@ pub(super) struct Report {
     pub review: Option<Review>,
 }
 
+impl Report {
+    pub fn title_label(&self) -> &str {
+        if self.title.is_empty() {
+            "CodeBench task"
+        } else {
+            &self.title
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Codebench {
+    /// Holds `generated/` and `human/`, one sub-directory per task.
     inputs: PathBuf,
     results: PathBuf,
     live: Arc<Mutex<HashMap<Uuid, Report>>>,
@@ -60,27 +92,71 @@ impl Default for Codebench {
 }
 
 impl Codebench {
-    async fn input(&self, name: &str) -> io::Result<String> {
-        let path = self.inputs.join(name);
-        fs::read_to_string(&path)
-            .await
-            .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
-    }
-
-    pub async fn task(&self) -> io::Result<String> {
-        let prompt = self.input("task.txt").await?;
-        if prompt.trim().is_empty() {
-            return Err(io::Error::other(format!(
-                "{}: empty prompt",
-                self.inputs.join("task.txt").display()
-            )));
+    /// Every task under `generated/` and then `human/`, each in name order.
+    pub async fn catalog(&self) -> io::Result<Vec<Task>> {
+        let mut tasks: Vec<Task> = Vec::new();
+        for (origin, folder) in origin_dirs(&self.inputs) {
+            for dir in sorted_entries(&folder).await? {
+                if !fs::metadata(&dir).await?.is_dir() {
+                    continue;
+                }
+                let id = dir
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(first) = tasks.iter().find(|task| task.id == id) {
+                    return Err(io::Error::other(format!(
+                        "Duplicate CodeBench task ID '{id}' in {} and {}.",
+                        first.dir.display(),
+                        dir.display()
+                    )));
+                }
+                let path = dir.join("task.txt");
+                let prompt = fs::read_to_string(&path)
+                    .await
+                    .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+                let Some(title) = prompt.lines().map(str::trim).find(|line| !line.is_empty())
+                else {
+                    return Err(io::Error::other(format!(
+                        "{}: empty prompt",
+                        path.display()
+                    )));
+                };
+                tasks.push(Task {
+                    title: title.to_owned(),
+                    id,
+                    origin,
+                    prompt,
+                    dir,
+                });
+            }
         }
-        Ok(prompt)
+        if tasks.is_empty() {
+            return Err(io::Error::other(no_tests("CodeBench tasks", &self.inputs)));
+        }
+        Ok(tasks)
     }
 
-    async fn checks(&self) -> io::Result<Vec<grader::Case>> {
-        let json = self.input("checks.json").await?;
-        let path = self.inputs.join("checks.json");
+    /// The task with this id, or the first task when none is given.
+    async fn task(&self, id: Option<&str>) -> io::Result<Task> {
+        let tasks = self.catalog().await?;
+        match id {
+            None => Ok(tasks.into_iter().next().expect("catalog is never empty")),
+            Some(id) => tasks.into_iter().find(|task| task.id == id).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Unknown CodeBench task. Refresh the page.",
+                )
+            }),
+        }
+    }
+
+    async fn checks(&self, task: &Task) -> io::Result<Vec<grader::Case>> {
+        let path = task.dir.join("checks.json");
+        let json = fs::read_to_string(&path)
+            .await
+            .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
         let cases: Vec<grader::Case> = serde_json::from_str(&json)
             .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
         if cases.is_empty() {
@@ -187,15 +263,20 @@ impl Codebench {
         mut agent: AIAgent,
         model: String,
         mode: ArenaMode,
+        task: Option<&str>,
     ) -> io::Result<Uuid> {
-        let (task, cases) = tokio::try_join!(self.task(), self.checks())?;
+        let task = self.task(task).await?;
+        let cases = self.checks(&task).await?;
         let id = Uuid::new_v4();
         let mut report = Report {
             id,
             started: Utc::now(),
             model,
             mode,
-            task,
+            task: task.prompt,
+            task_id: task.id,
+            title: task.title,
+            origin: task.origin,
             running: true,
             status: "Generating program and tests".into(),
             submission: None,

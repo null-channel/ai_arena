@@ -2,6 +2,7 @@ use super::private_response;
 use crate::server::jobs::MAX_JOB_RUNS;
 use crate::{
     agent_config::build_agent,
+    inputs::Origin,
     server::{
         config::AgentFormDefaults,
         error::AppError,
@@ -36,6 +37,8 @@ pub(super) fn routes() -> Router<AppState> {
 #[template(path = "kubebench.html")]
 struct Setup {
     tasks: Vec<Task>,
+    /// Origins that have tasks, with their counts.
+    origins: Vec<(Origin, usize)>,
     matrix: bool,
     limit: usize,
     agent: String,
@@ -80,8 +83,14 @@ async fn setup(
         .filter(|run| run.matrix == matrix)
         .take(8)
         .collect();
+    let origins = Origin::ALL
+        .into_iter()
+        .map(|origin| (origin, tasks.iter().filter(|t| t.origin == origin).count()))
+        .filter(|(_, count)| *count > 0)
+        .collect();
     let content = Setup {
         tasks,
+        origins,
         matrix,
         limit: MAX_JOB_RUNS,
         agent,
@@ -129,7 +138,11 @@ async fn start(
         .map_err(AppError::BadRequest)?;
     let tasks: Vec<_> = catalog
         .into_iter()
-        .filter(|t| form.suite == "all" || t.id == form.suite)
+        .filter(|t| {
+            form.suite == "all"
+                || t.id == form.suite
+                || form.suite.strip_prefix("origin:") == Some(t.origin.name())
+        })
         .collect();
     if tasks.is_empty() {
         return Err(AppError::BadRequest("Unknown KubeBench task.".into()));
@@ -302,4 +315,46 @@ async fn detail(
         "/kubebench/history",
         &content,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::server::{
+        route::build_router,
+        test::{response_text, test_state},
+    };
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn pickers_offer_only_origins_that_have_tasks() {
+        let app = build_router(test_state(), None);
+        let get = |path: &str| Request::get(path).body(Body::empty()).unwrap();
+        let single = response_text(app.clone().oneshot(get("/kubebench")).await.unwrap()).await;
+        assert!(
+            single.contains(r#"<option value="origin:generated">All generated tasks (1)</option>"#)
+        );
+        assert!(single.contains("· Generated</option>"));
+        assert!(!single.contains("origin:human"));
+        let matrix =
+            response_text(app.clone().oneshot(get("/kubebench/matrix")).await.unwrap()).await;
+        assert!(matrix.contains(r#"data-bench-origin="generated""#));
+        assert!(matrix.contains(r#"data-origin="generated""#));
+        assert!(!matrix.contains(r#"data-bench-origin="human""#));
+        let response = app
+            .oneshot(
+                Request::post("/kubebench")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(
+                        "suite=origin:human&agent_kind=Ollama&agent_model=fixture",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
 }

@@ -26,10 +26,11 @@
                 {% if let Some(error) = catalog_error %}<p role="alert" class="notice failure">{{ error }}</p>
                 {% else if catalog.tasks.is_empty() %}<p class="empty">No tasks in the catalog.</p>
                 {% else %}
+                <p>The <strong>generated</strong> and <strong>human</strong> groups select tasks by origin: produced by a tool or model, or written by hand.</p>
                 <label class="check-option"><input type="checkbox" name="all_tasks" data-bench-all{% if !catalog.groups.contains_key("lite") %} checked{% endif %}>All tasks ({{ catalog.tasks.len() }})</label>
                 {% for (group, members) in catalog.groups %}<label class="check-option"><input type="checkbox" name="group:{{ group }}" data-bench-group="{{ members|join(" ") }}"{% if group.as_str() == "lite" %} checked{% endif %}>{{ group }} ({{ members.len() }})</label>{% endfor %}
                 <details><summary>Individual tasks</summary>
-                    {% for task in catalog.tasks %}<label class="check-option"><input type="checkbox" name="task:{{ task.id }}" value="{{ loop.index0 }}" data-bench-task>{{ task.title }}</label>{% endfor %}
+                    {% for task in catalog.tasks %}<label class="check-option"><input type="checkbox" name="task:{{ task.id }}" value="{{ loop.index0 }}" data-bench-task>{{ task.title }} · {{ task.origin.label() }}</label>{% endfor %}
                 </details>
                 {% endif %}
             </fieldset>

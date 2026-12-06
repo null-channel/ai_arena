@@ -1,7 +1,9 @@
 use super::Task;
+use crate::inputs::{Origin, no_tests, origin_dirs, sorted_entries};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Default)]
@@ -11,38 +13,82 @@ pub(in crate::server) struct Catalog {
 }
 
 impl Catalog {
-    pub(super) async fn load(path: &Path) -> Result<Self, String> {
-        let context = |error: &str| format!("SpeedBench task file {}: {error}", path.display());
-        let data = tokio::fs::read(path)
-            .await
-            .map_err(|e| context(&e.to_string()))?;
-        let mut tasks: Vec<Task> =
-            serde_json::from_slice(&data).map_err(|e| context(&e.to_string()))?;
-        let mut ids = HashSet::new();
-        let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (index, task) in tasks.iter_mut().enumerate() {
-            if task.id.trim().is_empty()
-                || task.title.trim().is_empty()
-                || task.prompt.trim().is_empty()
+    /// Reads every `*.json` task array in `generated/` and then `human/` under
+    /// `dir`, files in name order and tasks in file order.
+    pub(super) async fn load(dir: &Path) -> Result<Self, String> {
+        let mut tasks: Vec<Task> = Vec::new();
+        let mut files: HashMap<String, PathBuf> = HashMap::new();
+        for (origin, folder) in origin_dirs(dir) {
+            let paths = sorted_entries(&folder)
+                .await
+                .map_err(|e| format!("SpeedBench tasks {}: {e}", folder.display()))?;
+            for path in paths
+                .into_iter()
+                .filter(|p| p.extension().is_some_and(|ext| ext == "json") && p.is_file())
             {
-                return Err(context(&format!(
-                    "Task {} needs an id, title and prompt.",
-                    index + 1
-                )));
-            }
-            if !ids.insert(&task.id) {
-                return Err(context(&format!("Duplicate task ID '{}'.", task.id)));
-            }
-            for group in &mut task.groups {
-                *group = group.trim().to_owned();
-                if group.is_empty() {
-                    return Err(context(&format!("Empty group name on task '{}'.", task.id)));
+                let context =
+                    |error: &str| format!("SpeedBench task file {}: {error}", path.display());
+                let data = tokio::fs::read(&path)
+                    .await
+                    .map_err(|e| context(&e.to_string()))?;
+                let entries: Vec<Value> =
+                    serde_json::from_slice(&data).map_err(|e| context(&e.to_string()))?;
+                for (index, entry) in entries.into_iter().enumerate() {
+                    if entry.get("origin").is_some() {
+                        return Err(context(&format!(
+                            "Task {} sets an origin. Remove it: the folder (generated/ or human/) sets the origin.",
+                            index + 1
+                        )));
+                    }
+                    let mut task: Task =
+                        serde_json::from_value(entry).map_err(|e| context(&e.to_string()))?;
+                    if task.id.trim().is_empty()
+                        || task.title.trim().is_empty()
+                        || task.prompt.trim().is_empty()
+                    {
+                        return Err(context(&format!(
+                            "Task {} needs an id, title and prompt.",
+                            index + 1
+                        )));
+                    }
+                    if let Some(first) = files.insert(task.id.clone(), path.clone()) {
+                        return Err(format!(
+                            "Duplicate SpeedBench task ID '{}' in {} and {}.",
+                            task.id,
+                            first.display(),
+                            path.display()
+                        ));
+                    }
+                    for group in &mut task.groups {
+                        *group = group.trim().to_owned();
+                        if group.is_empty() {
+                            return Err(context(&format!(
+                                "Empty group name on task '{}'.",
+                                task.id
+                            )));
+                        }
+                        if Origin::parse(group).is_some() {
+                            return Err(context(&format!(
+                                "Task '{}' lists '{group}' in its groups. Remove it: the folder (generated/ or human/) sets the origin.",
+                                task.id
+                            )));
+                        }
+                    }
+                    task.groups.sort();
+                    task.groups.dedup();
+                    task.origin = origin;
+                    tasks.push(task);
                 }
             }
-            task.groups.sort();
-            task.groups.dedup();
-            for group in &task.groups {
-                groups.entry(group.clone()).or_default().push(index);
+        }
+        if tasks.is_empty() {
+            return Err(no_tests("SpeedBench tasks", dir));
+        }
+        let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, task) in tasks.iter().enumerate() {
+            let origin = task.origin.name().to_owned();
+            for group in task.groups.iter().cloned().chain([origin]) {
+                groups.entry(group).or_default().push(index);
             }
         }
         Ok(Self { tasks, groups })

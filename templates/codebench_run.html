@@ -1,7 +1,7 @@
 <main class="stack" hx-history="false">
     <a class="back-link" href="/codebench">← CodeBench runs</a>
     <section id="code-run" class="panel stack"{% if run.running %} hx-get="/codebench/{{ run.id }}" hx-trigger="every 3s" hx-select="#code-run" hx-swap="outerHTML"{% endif %}>
-        <div><p class="eyebrow">{{ run.mode.run_label() }} · Inventory ledger v1</p><h1>{{ run.model }}</h1></div>
+        <div><p class="eyebrow">{{ run.mode.run_label() }} · {{ run.title_label() }} · {{ run.origin.label() }}</p><h1>{{ run.model }}</h1></div>
         <p role="status">{{ run.status }}</p>
         {% if let Some(score) = run.score %}
         <h2>Automated score</h2>

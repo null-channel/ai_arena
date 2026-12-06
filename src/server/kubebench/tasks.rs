@@ -1,8 +1,9 @@
+use crate::inputs::{Origin, no_tests, origin_dirs, sorted_entries};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::{Path, PathBuf},
 };
 use tokio::fs;
 
@@ -11,6 +12,9 @@ use tokio::fs;
 pub(in crate::server) struct Task {
     #[serde(skip)]
     pub id: String,
+    /// Set from the task's folder; a task file cannot name it.
+    #[serde(skip)]
+    pub origin: Origin,
     pub title: String,
     pub prompt: String,
     #[serde(default)]
@@ -41,47 +45,61 @@ enum Check {
     },
 }
 
+/// Reads one task per `*.json` file in `generated/` and `human/` under `dir`.
 pub(in crate::server) async fn load(dir: &Path) -> Result<Vec<Task>, String> {
-    let mut entries = fs::read_dir(dir).await.map_err(|e|
-        format!("Cannot read KubeBench tasks at {}. Set ARENA_KUBEBENCH_TASKS to your task directory. {e}", dir.display()))?;
     let mut tasks = Vec::new();
-    while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
-        let path = entry.path();
-        if path.extension().is_none_or(|ext| ext != "json")
-            || !entry
-                .file_type()
-                .await
-                .map_err(|e| e.to_string())?
-                .is_file()
-        {
-            continue;
-        }
-        let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if id.is_empty()
-            || id == "all"
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        {
-            return Err(format!(
-                "Invalid task ID in {}. Use letters, digits, hyphens or underscores. The ID 'all' is reserved.",
-                path.display()
-            ));
-        }
-        let bytes = fs::read(&path)
+    let mut files: HashMap<String, PathBuf> = HashMap::new();
+    for (origin, folder) in origin_dirs(dir) {
+        let paths = sorted_entries(&folder)
             .await
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut task: Task =
-            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        task.validate()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        task.id = id.to_owned();
-        tasks.push(task);
+            .map_err(|e| format!("Cannot read KubeBench tasks at {}. {e}", folder.display()))?;
+        for path in paths {
+            if path.extension().is_none_or(|ext| ext != "json")
+                || !fs::metadata(&path)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .is_file()
+            {
+                continue;
+            }
+            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if id.is_empty()
+                || id == "all"
+                || !id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            {
+                return Err(format!(
+                    "Invalid task ID in {}. Use letters, digits, hyphens or underscores. The ID 'all' is reserved.",
+                    path.display()
+                ));
+            }
+            if let Some(first) = files.insert(id.to_owned(), path.clone()) {
+                return Err(format!(
+                    "Duplicate KubeBench task ID '{id}' in {} and {}.",
+                    first.display(),
+                    path.display()
+                ));
+            }
+            let bytes = fs::read(&path)
+                .await
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut task: Task =
+                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            task.validate()
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            task.id = id.to_owned();
+            task.origin = origin;
+            tasks.push(task);
+        }
     }
     if tasks.is_empty() {
-        return Err(format!("No JSON task files found in {}.", dir.display()));
+        return Err(format!(
+            "{} Set ARENA_KUBEBENCH_TASKS to your task directory.",
+            no_tests("KubeBench task files", dir)
+        ));
     }
-    tasks.sort_by(|a, b| a.id.cmp(&b.id));
+    tasks.sort_by(|a, b| (a.origin, &a.id).cmp(&(b.origin, &b.id)));
     Ok(tasks)
 }
 
@@ -320,7 +338,8 @@ mod tests {
     #[tokio::test]
     async fn catalog_loads_external_checks_and_snapshots_a_launch() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("custom.json");
+        fs::create_dir(dir.path().join("generated")).await.unwrap();
+        let path = dir.path().join("generated/custom.json");
         let mut definition = json!({
             "title": "Quota fixture",
             "prompt": "Update the quota.",
@@ -331,6 +350,7 @@ mod tests {
         fs::write(&path, definition.to_string()).await.unwrap();
         let original = load(dir.path()).await.unwrap().pop().unwrap();
         assert_eq!(original.id, "custom");
+        assert!(original.origin == Origin::Generated);
         let observed =
             [json!({"kind":"ResourceQuota","name":"fixture","hard":{"services":"4","pods":"6"}})];
         assert!(original.grade(&observed).0);
@@ -350,6 +370,50 @@ mod tests {
                 .unwrap()
                 .contains("custom.json")
         );
+    }
+
+    #[tokio::test]
+    async fn folders_set_the_origin_and_ids_are_unique_across_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = load(dir.path()).await.err().unwrap();
+        assert!(error.contains("generated/ and/or human/"), "{error}");
+        let definition = json!({
+            "title": "Scale fixture",
+            "prompt": "Scale the web deployment.",
+            "resources": [{"kind":"Deployment", "metadata":{"name":"web"}}],
+            "checks": [{"check":"field", "kind":"Deployment", "name":"web",
+                "path":"/desired", "equals":2}]
+        });
+        fs::create_dir(dir.path().join("human")).await.unwrap();
+        fs::write(dir.path().join("human/README.md"), "notes")
+            .await
+            .unwrap();
+        fs::write(dir.path().join("human/hand.json"), definition.to_string())
+            .await
+            .unwrap();
+        let tasks = load(dir.path()).await.unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert!(tasks[0].origin == Origin::Human);
+
+        fs::create_dir(dir.path().join("generated")).await.unwrap();
+        fs::write(
+            dir.path().join("generated/hand.json"),
+            definition.to_string(),
+        )
+        .await
+        .unwrap();
+        let error = load(dir.path()).await.err().unwrap();
+        assert!(
+            error.contains("generated/hand.json") && error.contains("human/hand.json"),
+            "{error}"
+        );
+
+        let mut labelled = definition.clone();
+        labelled["origin"] = json!("human");
+        fs::write(dir.path().join("generated/hand.json"), labelled.to_string())
+            .await
+            .unwrap();
+        assert!(load(dir.path()).await.err().unwrap().contains("origin"));
     }
 
     #[test]

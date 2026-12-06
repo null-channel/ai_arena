@@ -1,5 +1,6 @@
 use super::ArenaMode;
 use crate::agent::{AgentResult, Completion, MoveRequest, TokenUsage};
+use crate::inputs::Origin;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,6 +16,10 @@ pub(in crate::server) struct Task {
     pub title: String,
     pub prompt: String,
     pub expected: Value,
+    /// Set from the task's folder when the catalog loads. Saved reports from
+    /// before origins existed only held generated tasks.
+    #[serde(default)]
+    pub origin: Origin,
 }
 
 impl Task {

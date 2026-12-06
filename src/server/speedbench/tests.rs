@@ -1,5 +1,6 @@
 use super::report::Outcome;
 use super::*;
+use crate::inputs::Origin;
 use crate::{
     agent::{Completion, TokenUsage},
     server::{
@@ -21,10 +22,20 @@ use tower::ServiceExt;
 
 fn bench(directory: &Path) -> Speedbench {
     Speedbench {
-        task_file: directory.join("tasks.json"),
+        task_dir: directory.join("tasks"),
         directory: directory.join("results"),
         ..Speedbench::default()
     }
+}
+
+/// The generated task file of a test catalog.
+fn task_file(bench: &Speedbench) -> std::path::PathBuf {
+    bench.task_dir.join("generated/tasks.json")
+}
+
+async fn write_tasks(path: &Path, tasks: impl ToString) {
+    fs::create_dir_all(path.parent().unwrap()).await.unwrap();
+    fs::write(path, tasks.to_string()).await.unwrap();
 }
 
 fn fixture_tasks() -> Value {
@@ -39,9 +50,7 @@ fn fixture_tasks() -> Value {
 async fn suite_is_gradable_and_missing_usage_stays_unknown() {
     let dir = tempfile::tempdir().unwrap();
     let bench = bench(dir.path());
-    fs::write(&bench.task_file, fixture_tasks().to_string())
-        .await
-        .unwrap();
+    write_tasks(&task_file(&bench), fixture_tasks()).await;
     let catalog = bench.catalog().await.unwrap();
     let mut ids = HashSet::new();
     for task in &catalog.tasks {
@@ -137,17 +146,19 @@ async fn parallel_run_through_the_router_survives_failures_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = test_state();
     state.speedbench = bench(dir.path());
-    let file = &state.speedbench.task_file;
-    fs::write(file, "[]").await.unwrap();
+    let file = &task_file(&state.speedbench);
+    write_tasks(file, "[]").await;
     state.set_mode(ArenaMode::Real);
     let app = build_router(state.clone(), None);
     let get = |path: &str| Request::get(path).body(Body::empty()).unwrap();
     let empty = response_text(app.clone().oneshot(get("/speedbench")).await.unwrap()).await;
-    assert!(empty.contains("No tasks in the catalog."));
+    assert!(empty.contains("generated/ and/or human/"));
     fs::write(file, fixture_tasks().to_string()).await.unwrap();
     let setup = response_text(app.clone().oneshot(get("/speedbench")).await.unwrap()).await;
     assert!(setup.contains("slot1_input_rate") && setup.contains("slot2_output_rate"));
     assert!(setup.contains("name=\"group:lite\"") && setup.contains("mixed (2)"));
+    assert!(setup.contains("name=\"group:generated\"") && setup.contains("generated (3)"));
+    assert!(!setup.contains("group:human"));
     let fields = format!(
         "slot2_kind=Ollama&slot2_model=steady&slot2_api_endpoint=http://{address}&slot2_input_rate=1&slot2_output_rate=4&slot5_kind=Ollama&slot5_model=flaky&slot5_api_endpoint=http://{address}&slot5_input_rate=2&slot5_output_rate=8&group:lite=on&group:mixed=on&task:arithmetic=on&rounds=2"
     );
@@ -221,9 +232,7 @@ async fn invalid_requests_are_rejected_before_model_calls() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = test_state();
     state.speedbench = bench(dir.path());
-    fs::write(&state.speedbench.task_file, fixture_tasks().to_string())
-        .await
-        .unwrap();
+    write_tasks(&task_file(&state.speedbench), fixture_tasks()).await;
     let app = build_router(state.clone(), None);
     let agent = "slot3_kind=Ollama&slot3_model=local";
     for fields in [
@@ -250,12 +259,14 @@ async fn invalid_requests_are_rejected_before_model_calls() {
 async fn catalog_errors_are_recoverable_and_ungrouped_tasks_are_selectable() {
     let dir = tempfile::tempdir().unwrap();
     let bench = bench(dir.path());
-    assert!(bench.catalog().await.is_err());
+    let missing = bench.catalog().await.err().unwrap();
+    assert!(missing.contains("tasks") && missing.contains("generated/ and/or human/"));
+    let file = task_file(&bench);
     for invalid in [
         "{".into(),
         json!([fixture_tasks()[0], fixture_tasks()[0]]).to_string(),
     ] {
-        fs::write(&bench.task_file, invalid).await.unwrap();
+        write_tasks(&file, invalid).await;
         let error = bench
             .catalog()
             .await
@@ -263,12 +274,11 @@ async fn catalog_errors_are_recoverable_and_ungrouped_tasks_are_selectable() {
             .expect("catalog should be invalid");
         assert!(error.contains("tasks.json"));
     }
-    fs::write(&bench.task_file, fixture_tasks().to_string())
-        .await
-        .unwrap();
+    write_tasks(&file, fixture_tasks()).await;
     for (key, expected) in [
         ("all_tasks", vec!["arithmetic", "classify", "legacy"]),
         ("group:lite", vec!["arithmetic"]),
+        ("group:generated", vec!["arithmetic", "classify", "legacy"]),
         ("task:legacy", vec!["legacy"]),
     ] {
         let fields = HashMap::from([(key.to_owned(), "on".into())]);
@@ -314,5 +324,64 @@ fn saved_reports_with_the_old_group_key_keep_their_groups() {
     }))
     .unwrap();
     assert_eq!(task.groups, ["lite"]);
+    assert!(task.origin == Origin::Generated);
     assert!(serde_json::to_value(&task).unwrap()["groups"] == json!(["lite"]));
+}
+
+#[tokio::test]
+async fn folders_set_the_origin_and_files_cannot() {
+    let dir = tempfile::tempdir().unwrap();
+    let bench = bench(dir.path());
+    let human = bench.task_dir.join("human/b.json");
+    write_tasks(&human, json!([{"id":"spell", "title":"Spell", "prompt":"Spell cat.", "expected":"cat", "groups":["lite"]}])).await;
+    fs::write(bench.task_dir.join("human/README.md"), "notes")
+        .await
+        .unwrap();
+    let catalog = bench.catalog().await.unwrap();
+    assert!(catalog.tasks[0].origin == Origin::Human);
+    assert_eq!(catalog.default_count(), 1);
+    write_tasks(&task_file(&bench), fixture_tasks()).await;
+    write_tasks(
+        &bench.task_dir.join("generated/a.json"),
+        json!([{"id":"first", "title":"First", "prompt":"Say 1.", "expected":1}]),
+    )
+    .await;
+    let catalog = bench.catalog().await.unwrap();
+    assert_eq!(
+        catalog
+            .tasks
+            .iter()
+            .map(|t| (t.id.as_str(), t.origin))
+            .collect::<Vec<_>>(),
+        [
+            ("first", Origin::Generated),
+            ("arithmetic", Origin::Generated),
+            ("classify", Origin::Generated),
+            ("legacy", Origin::Generated),
+            ("spell", Origin::Human),
+        ]
+    );
+    assert_eq!(catalog.groups["human"], [4]);
+    assert_eq!(catalog.groups["lite"], [1, 4]);
+    let fields = HashMap::from([("group:human".to_owned(), "on".to_owned())]);
+    let selected = catalog.select(&fields).unwrap();
+    assert_eq!(selected.len(), 1);
+    assert!(selected[0].origin == Origin::Human);
+
+    write_tasks(&human, json!([fixture_tasks()[1]])).await;
+    let error = bench.catalog().await.err().unwrap();
+    assert!(
+        error.contains("'classify'") && error.contains("tasks.json") && error.contains("b.json")
+    );
+    for labelled in [
+        json!([{"id":"x", "title":"X", "prompt":"p", "expected":1, "groups":["human"]}]),
+        json!([{"id":"x", "title":"X", "prompt":"p", "expected":1, "origin":"generated"}]),
+    ] {
+        write_tasks(&human, labelled).await;
+        let error = bench.catalog().await.err().unwrap();
+        assert!(
+            error.contains("b.json") && error.contains("folder"),
+            "{error}"
+        );
+    }
 }

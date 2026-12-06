@@ -231,6 +231,12 @@ function selectedTaskCount(form) {
     }
     all.checked = tasks.length > 0 && checked.length === tasks.length;
     all.indeterminate = checked.length > 0 && checked.length < tasks.length;
+    for (const box of form.querySelectorAll('[data-bench-origin]')) {
+        const members = form.querySelectorAll(`[data-bench-task][data-origin="${box.dataset.benchOrigin}"]`);
+        const on = Array.from(members).filter(task => task.checked).length;
+        box.checked = members.length > 0 && on === members.length;
+        box.indeterminate = on > 0 && on < members.length;
+    }
     return checked.length;
 }
 
@@ -306,8 +312,12 @@ document.addEventListener('input', event => {
         for (const task of event.target.form.querySelectorAll('[data-bench-task]')) {
             task.checked = event.target.checked;
         }
+    } else if (event.target.matches('[data-bench-origin]')) {
+        for (const task of event.target.form.querySelectorAll(`[data-bench-task][data-origin="${event.target.dataset.benchOrigin}"]`)) {
+            task.checked = event.target.checked;
+        }
     }
-    if (event.target.matches('[data-bench-all], [data-bench-group], [data-bench-task], [data-bench-rounds]') || (['repetitions', 'best_of'].includes(event.target.name) && event.target.form?.querySelector('[data-match-count]'))) {
+    if (event.target.matches('[data-bench-all], [data-bench-origin], [data-bench-group], [data-bench-task], [data-bench-rounds]') || (['repetitions', 'best_of'].includes(event.target.name) && event.target.form?.querySelector('[data-match-count]'))) {
         updateMatrix(event.target.form);
     }
 });

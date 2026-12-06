@@ -1,4 +1,5 @@
 use super::private_response;
+use crate::inputs::Origin;
 use crate::server::{
     error::AppError,
     htmx::{layout, secret_select},
@@ -38,6 +39,7 @@ struct Setup<'a> {
     key_error: bool,
     run_key: String,
     provider_keys: Vec<(&'a str, String)>,
+    origins: [Origin; 2],
 }
 
 #[derive(Template)]
@@ -111,6 +113,7 @@ async fn setup(
         key_error,
         run_key: secret_select("run_key", &keys, run_key, "Toolbench defaults", false),
         provider_keys,
+        origins: Origin::ALL,
     }
     .render()
     .map_err(internal)?;
@@ -170,6 +173,8 @@ struct LaunchForm {
     run_key: String,
     lite: bool,
     dry_run: bool,
+    /// `generated`, `human`, or empty for both.
+    origin: String,
     #[serde(flatten)]
     provider_fields: HashMap<String, String>,
 }
@@ -196,6 +201,7 @@ impl LaunchForm {
             server: self.server,
             lite: self.lite,
             dry_run: self.dry_run,
+            origin: Origin::parse(&self.origin),
         }
     }
 }
@@ -204,6 +210,9 @@ async fn start(
     State(state): State<AppState>,
     Form(form): Form<LaunchForm>,
 ) -> Result<Response, AppError> {
+    if !form.origin.is_empty() && Origin::parse(&form.origin).is_none() {
+        return Err(AppError::BadRequest("Unknown test origin.".into()));
+    }
     let settings = form.into_settings();
     match state.toolbench.start(settings.clone(), state.mode()).await {
         Ok(id) => Ok(Redirect::to(&format!("/toolbench/{id}")).into_response()),
@@ -301,7 +310,7 @@ echo '  legacy.api_key'
                 Request::post("/toolbench")
                     .header("content-type", "application/x-www-form-urlencoded")
                     .body(Body::from(
-                        "models=invalid&run_key=shared&key_openai=team%26work",
+                        "models=invalid&run_key=shared&key_openai=team%26work&origin=human",
                     ))
                     .unwrap(),
             )
@@ -321,5 +330,6 @@ echo '  legacy.api_key'
             assert!(select.contains(&format!(r#"<option value="{key}" selected>{key}</option>"#)));
         }
         assert!(!body.contains("legacy.api_key"));
+        assert!(body.contains(r#"<option value="human" selected>Human</option>"#));
     }
 }

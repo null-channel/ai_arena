@@ -3,6 +3,7 @@
 pub(super) mod catalog;
 
 use super::state::ArenaMode;
+use crate::inputs::{Origin, sorted_entries};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -45,6 +46,9 @@ pub(super) struct Settings {
     pub profiles: Vec<String>,
     pub lite: bool,
     pub dry_run: bool,
+    /// Test cases from one origin folder; `None` runs both. Runs saved before
+    /// origins existed have none.
+    pub origin: Option<Origin>,
 }
 
 // Older run records stored the CLI arguments in one comma-separated string.
@@ -84,6 +88,15 @@ impl Settings {
         } else {
             self.models().collect::<Vec<_>>().join(", ")
         }
+    }
+
+    /// The form value: an origin's name, or empty for all tests.
+    pub fn origin_name(&self) -> &'static str {
+        self.origin.map_or("", Origin::name)
+    }
+
+    pub fn origin_label(&self) -> &'static str {
+        self.origin.map_or("All tests", Origin::label)
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -248,6 +261,22 @@ impl Toolbench {
                 data.display()
             ));
         }
+        if let Some(origin) = settings.origin {
+            let folder = cases.join(origin.name());
+            let files = sorted_entries(&folder)
+                .await
+                .map_err(|e| format!("{}: {e}", folder.display()))?;
+            if !files
+                .iter()
+                .any(|path| path.extension().is_some_and(|ext| ext == "json"))
+            {
+                return Err(format!(
+                    "No {} test cases in {}. Add JSON files there or choose another origin.",
+                    origin.name(),
+                    folder.display()
+                ));
+            }
+        }
         let id = Uuid::new_v4();
         let mut command = Command::new(&self.binary);
         command
@@ -302,6 +331,9 @@ impl Toolbench {
         }
         if settings.lite {
             command.arg("--lite");
+        }
+        if let Some(origin) = settings.origin {
+            command.arg("--origin").arg(origin.name());
         }
         let mut run = Run {
             test_run: mode == ArenaMode::Test,
@@ -535,12 +567,13 @@ while [ "$#" -gt 0 ]; do
         --reports-dir) reports=$2; shift 2 ;;
         --no-save) ephemeral=yes; shift ;;
         --dry-run) mock=yes; shift ;;
+        --origin) case "$2" in generated|human) origin=-$2 ;; *) exit 2 ;; esac; shift 2 ;;
         *) exit 2 ;;
     esac
 done
 test "$mock" = yes
 echo '[   1/1] PASS'
-report='{"generated_at":"today","models":[],"cases":[{"test_id":"fixture","model":"mock","outcome":"pass","expected_tools":[],"all_picks":[]}]}'
+report='{"generated_at":"today","models":[],"cases":[{"test_id":"fixture'"${origin:-}"'","model":"mock","outcome":"pass","expected_tools":[],"all_picks":[]}]}'
 if [ "${ephemeral:-}" = yes ]; then
     test -z "${reports:-}${log:-}"
     echo "$report"
@@ -585,6 +618,38 @@ fi
                 assert!(bench.history().await.unwrap().is_empty());
             }
         }
+        let human = Settings {
+            dry_run: true,
+            origin: Some(Origin::Human),
+            ..Default::default()
+        };
+        let error = bench
+            .start(human.clone(), ArenaMode::Test)
+            .await
+            .unwrap_err();
+        assert!(error.contains("No human test cases"), "{error}");
+        fs::create_dir_all(bench.data.join("test_cases/human"))
+            .await
+            .unwrap();
+        fs::write(bench.data.join("test_cases/human/hand.json"), "[]")
+            .await
+            .unwrap();
+        let id = bench.start(human, ArenaMode::Test).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while matches!(bench.get(id).await.unwrap().0.status, Status::Running) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let (run, _) = bench.get(id).await.unwrap();
+        assert!(matches!(run.status, Status::Completed), "{:?}", run.status);
+        assert_eq!(run.settings.origin_label(), "Human");
+        assert_eq!(
+            bench.report(id).await.unwrap().cases[0].test_id,
+            "fixture-human"
+        );
+
         let reopened = Toolbench {
             test_runs: Default::default(),
             progress: Default::default(),
@@ -596,5 +661,17 @@ fi
             reopened.report(ids[1]).await.unwrap().cases[0].outcome,
             "pass"
         );
+    }
+
+    #[test]
+    fn saved_runs_without_an_origin_ran_all_tests() {
+        let run: Run = serde_json::from_value(serde_json::json!({
+            "id": Uuid::new_v4(), "started": 1, "status": "Completed",
+            "settings": {"models": "openai:fixture", "subset": "", "server": "",
+                "profiles": "", "lite": false, "dry_run": false}
+        }))
+        .unwrap();
+        assert_eq!(run.settings.origin, None);
+        assert_eq!(run.settings.origin_label(), "All tests");
     }
 }

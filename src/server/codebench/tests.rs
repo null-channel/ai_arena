@@ -1,4 +1,5 @@
 use super::*;
+use crate::inputs::Origin;
 use crate::server::{
     route::build_router,
     test::{response_text, test_state},
@@ -35,6 +36,9 @@ async fn review_is_stored_with_the_score_and_rendered_after_restart() {
         model: "fixture".into(),
         mode: ArenaMode::Real,
         task: "Review fixture".into(),
+        task_id: "review-fixture".into(),
+        title: "Review fixture".into(),
+        origin: Origin::Human,
         running: false,
         status: "Scored".into(),
         submission: Some(submission()),
@@ -88,6 +92,7 @@ async fn review_is_stored_with_the_score_and_rendered_after_restart() {
     assert!(html.contains("Improved &#") || html.contains("Improved &lt;"));
     assert!(!html.contains("<fixture>"));
     assert!(html.contains("1 / 1 acceptance checks passed"));
+    assert!(html.contains("Review fixture · Human"));
     report.id = Uuid::new_v4();
     report.mode = ArenaMode::Test;
     state.codebench.publish(&report).await.unwrap();
@@ -179,7 +184,10 @@ async fn generated_submission_is_scored_through_the_web_form() {
         program: "def run(:\n".into(),
         tests: submission().tests,
     };
-    let score = grader::grade(&broken, state.codebench.checks().await.unwrap()).await;
+    assert_eq!(report.title, "Inventory ledger example");
+    assert!(report.origin == Origin::Generated);
+    let task = state.codebench.task(None).await.unwrap();
+    let score = grader::grade(&broken, state.codebench.checks(&task).await.unwrap()).await;
     assert!(score.errors.is_empty(), "{:?}", score.errors);
     assert_eq!(score.passed(), 0);
     assert_eq!(score.checks.len(), 4);
@@ -196,40 +204,92 @@ async fn reads_edited_codebench_inputs_and_rejects_invalid_checks_before_launch(
     let dir = tempfile::tempdir().unwrap();
     let mut state = test_state();
     state.codebench = bench(dir.path());
-    state.codebench.inputs = dir.path().to_owned();
-    let prompt = dir.path().join("task.txt");
-    let checks = dir.path().join("checks.json");
+    let inputs = dir.path().join("inputs");
+    state.codebench.inputs = inputs.clone();
     let app = build_router(state.clone(), None);
-    for expected in ["First ledger prompt", "Revised ledger prompt"] {
-        tokio::fs::write(&prompt, expected).await.unwrap();
-        let response = app
-            .clone()
-            .oneshot(Request::get("/codebench").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(response_text(response).await.contains(expected));
-    }
-    tokio::fs::write(&checks, "{").await.unwrap();
-    let response = app
-        .oneshot(
-            Request::post("/codebench")
-                .header("content-type", "application/x-www-form-urlencoded")
-                .body(Body::from("slot1_kind=Ollama&slot1_model=fixture"))
-                .unwrap(),
+    let get = || Request::get("/codebench").body(Body::empty()).unwrap();
+    let missing = response_text(app.clone().oneshot(get()).await.unwrap()).await;
+    assert!(missing.contains("generated/ and/or human/"));
+    let first = inputs.join("generated/counter");
+    let second = inputs.join("human/stack");
+    for task in [&first, &second] {
+        tokio::fs::create_dir_all(task).await.unwrap();
+        tokio::fs::write(
+            task.join("checks.json"),
+            r#"[{"title":"fixture","commands":[],"expected":[]}]"#,
         )
         .await
         .unwrap();
+    }
+    tokio::fs::write(inputs.join("human/README.md"), "notes")
+        .await
+        .unwrap();
+    tokio::fs::write(second.join("task.txt"), "Stack fixture\nKeep a stack.")
+        .await
+        .unwrap();
+    for expected in ["First counter prompt", "Revised counter prompt"] {
+        tokio::fs::write(first.join("task.txt"), expected)
+            .await
+            .unwrap();
+        let response = app.clone().oneshot(get()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = response_text(response).await;
+        assert!(html.contains(expected));
+        assert!(html.contains(r#"<optgroup label="Human">"#));
+        assert!(html.contains(r#"<option value="counter" selected>"#));
+        assert!(html.contains(r#"<option value="stack">Stack fixture</option>"#));
+    }
+    let catalog = state.codebench.catalog().await.unwrap();
+    assert_eq!(
+        catalog
+            .iter()
+            .map(|t| (t.id.as_str(), t.title.as_str(), t.origin))
+            .collect::<Vec<_>>(),
+        [
+            ("counter", "Revised counter prompt", Origin::Generated),
+            ("stack", "Stack fixture", Origin::Human),
+        ]
+    );
+    tokio::fs::write(second.join("checks.json"), "{")
+        .await
+        .unwrap();
+    let launch = |task: &str| {
+        Request::post("/codebench")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!(
+                "slot1_kind=Ollama&slot1_model=fixture&task={task}"
+            )))
+            .unwrap()
+    };
+    let response = app.clone().oneshot(launch("stack")).await.unwrap();
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(response_text(response).await.contains("checks.json"));
+    let body = response_text(response).await;
+    assert!(body.contains("stack") && body.contains("checks.json"));
+    let response = app.clone().oneshot(launch("unknown")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(state.codebench.history().await.unwrap().is_empty());
-    tokio::fs::write(
-        &checks,
-        r#"[{"title":"fixture","commands":[],"expected":[]}]"#,
-    )
-    .await
+    assert_eq!(state.codebench.checks(&catalog[0]).await.unwrap().len(), 1);
+
+    tokio::fs::create_dir_all(inputs.join("human/counter"))
+        .await
+        .unwrap();
+    let error = state.codebench.catalog().await.err().unwrap().to_string();
+    assert!(error.contains("generated/counter") && error.contains("human/counter"));
+}
+
+#[test]
+fn saved_reports_from_before_the_task_catalog_still_load() {
+    let report: Report = serde_json::from_value(json!({
+        "id": Uuid::new_v4(), "started": Utc::now(), "model": "fixture", "mode": "real",
+        "task": "Old prompt", "running": false, "status": "Scored",
+        "submission": null, "score": null, "review": null
+    }))
     .unwrap();
-    assert_eq!(state.codebench.checks().await.unwrap().len(), 1);
+    assert!(report.origin == Origin::Generated);
+    assert_eq!(
+        (report.task_id.as_str(), report.title_label()),
+        ("", "CodeBench task")
+    );
 }
 
 #[test]

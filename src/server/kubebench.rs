@@ -3,6 +3,7 @@ mod tasks;
 
 use super::state::ArenaMode;
 use crate::agent::{AIAgent, AgentError, MoveRequest};
+use crate::inputs::Origin;
 use chrono::{DateTime, Utc};
 use cluster::Cluster;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,9 @@ pub(super) struct Case {
     /// Saved reports written before the rename use `goal`.
     #[serde(default, alias = "goal")]
     pub prompt: String,
+    /// Saved reports from before origins existed only ran generated tasks.
+    #[serde(default)]
+    pub origin: Origin,
     pub status: String,
     pub action: String,
     pub evidence: String,
@@ -126,6 +130,7 @@ impl Kubebench {
                     task: task.id.clone(),
                     title: task.title.clone(),
                     prompt: task.prompt.clone(),
+                    origin: task.origin,
                     agent: if matrix {
                         format!("Agent {} · {model}", index + 1)
                     } else {
@@ -432,5 +437,10 @@ mod tests {
         assert_eq!(run.cases[1].status, "Interrupted");
         assert_eq!(run.cases[2].status, "Skipped");
         assert_eq!(run.cases[1].prompt, "Old goal");
+        assert!(
+            run.cases
+                .iter()
+                .all(|case| case.origin == Origin::Generated)
+        );
     }
 }

@@ -53,13 +53,24 @@ All six tools read from one input root. Arena uses `test_data/` when the private
 | Tool | Input under the root | Per-tool setting |
 | --- | --- | --- |
 | Game batches | [games/](examples/games/) — CSV schedules | `batch --test-file` accepts an explicit path or a filename under `games/`. A file in the working directory takes precedence. |
-| SpeedBench | [speedbench/v1.json](examples/speedbench/v1.json) — grouped task array | `ARENA_SPEEDBENCH_TASKS` (file) |
-| CodeBench | [codebench/](examples/codebench/) — `task.txt` and `checks.json` | `ARENA_CODEBENCH_TASKS` (directory) |
-| KubeBench | [kubebench/tasks/](examples/kubebench/tasks) — one JSON file per task | `ARENA_KUBEBENCH_TASKS` (directory) |
-| Tool Calling | [toolbench/](examples/toolbench) — `tools/` and `test_cases/` | `ARENA_TOOLBENCH_DATA` (directory) |
+| SpeedBench | [speedbench/](examples/speedbench/) — `generated/` and `human/`, each holding `*.json` task arrays | `ARENA_SPEEDBENCH_TASKS` (directory) |
+| CodeBench | [codebench/](examples/codebench/) — `generated/` and `human/`, one `<task-id>/` with `task.txt` and `checks.json` per task | `ARENA_CODEBENCH_TASKS` (directory) |
+| KubeBench | [kubebench/tasks/](examples/kubebench/tasks) — `generated/` and `human/`, one JSON file per task | `ARENA_KUBEBENCH_TASKS` (directory) |
+| Tool Calling | [toolbench/](examples/toolbench) — `tools/` and `test_cases/`, which holds `generated/` and `human/` | `ARENA_TOOLBENCH_DATA` (directory) |
 | Turing Test | [turing/](examples/turing) — sample metadata and media by modality | `ARENA_TURING_CONTENT` (directory) |
 
 The links above go to the public examples, which show each format. The private repository uses the same layout.
+
+#### Test origins
+
+SpeedBench, CodeBench, KubeBench and Tool Calling each have two test origins:
+
+- **generated** — tests produced by a tool or a model, in the suite's `generated/` folder.
+- **human** — tests a person wrote by hand, in the suite's `human/` folder. Tools never write there.
+
+The folder a file sits in decides its origin. Never put the origin in the file. A missing or empty origin folder simply has no tests; a suite is an error only when neither folder has any. Test IDs must be unique across both folders of a suite. Each page lets you select tests by origin, and run results record the origin of each test. Results saved before origins existed load as generated.
+
+To add a hand-written test, copy an example from the suite's `generated/` folder into its `human/` folder, give it a new ID and edit it. The `README.md` in each `human/` folder is ignored.
 
 ### Running a Single Game
 
@@ -168,15 +179,15 @@ Practice games and benchmark reports stay in memory. Practice rounds reveal thei
 
 Run `cargo run -- serve` and open **SpeedBench** at `/speedbench`. Choose one to eight OpenAI, OpenRouter, Anthropic, Gemini, or Ollama agents, select tasks, and set one to ten rounds. Each agent receives the same prompts in the same order, with one request in flight per agent. Up to eight SpeedBench requests run concurrently across the server. A slow or failing agent can finish independently of the others.
 
-SpeedBench reads [the task file](examples/speedbench/v1.json) when the setup page opens and again when a run starts. The default path under the input root is `speedbench/v1.json`. Set `ARENA_SPEEDBENCH_TASKS` to use a different file. Refresh the page after editing. Each run keeps its own snapshot of the selected tasks and answer keys.
+SpeedBench reads every `*.json` file in `generated/` and then `human/` under [its task directory](examples/speedbench/) when the setup page opens and again when a run starts, files in name order and tasks in file order. The default directory under the input root is `speedbench/`. Set `ARENA_SPEEDBENCH_TASKS` to use a different directory; it now names the directory that holds `generated/` and `human/`, not a file. Refresh the page after editing. Each run keeps its own snapshot of the selected tasks, their origins and answer keys.
 
-Add one object per task to the JSON array. Give it a unique `id` and list any group names in `groups`:
+Each file is a JSON array with one object per task. Give each task a unique `id` and list any group names in `groups`:
 
 ```json
 {"id":"count-errors","groups":["lite","logs"],"title":"Count errors","prompt":"How many ERROR entries are in [INFO, ERROR, ERROR]? Return an integer.","expected":2}
 ```
 
-Groups appear automatically. When present, `lite` is selected by default. Select any combination of groups and individual tasks, or choose **All tasks**. Overlapping tasks run once per round in file order. Tasks without a `groups` field are available under **Individual tasks** and **All tasks**.
+Groups appear automatically. Each origin with tasks also appears as a group, `generated` or `human`, so you can select tasks by origin. These two names are reserved: a task that lists them in `groups` is rejected. When present, `lite` is selected by default. Select any combination of groups and individual tasks, or choose **All tasks**. Overlapping tasks run once per round in file order. Tasks without a `groups` field are available under **Individual tasks** and **All tasks**.
 
 Each prompt asks for a JSON object with one `answer` field. Accuracy is the fraction of completed attempts whose JSON value matches the answer key. Incorrect or malformed replies, request errors, and 90-second timeouts each count as a miss. Median response time measures the full round trip for returned replies and excludes time waiting for an available slot.
 
@@ -186,16 +197,18 @@ Results update as each attempt finishes. Open a task to inspect its prompt, expe
 
 ### CodeBench
 
-Open **CodeBench** at `/codebench` to have an Arena agent generate a medium-sized Python inventory ledger and its unit tests. Every model receives the same versioned task covering reservations, shipping, transfers, snapshots, validation, and atomic batches.
+Open **CodeBench** at `/codebench` to have an Arena agent generate a Python program and its unit tests for a chosen task. Every model receives the same prompt for a task.
 
-Arena reads the ledger prompt and acceptance checks at launch. Each check in `checks.json` has a `title`, a list of `commands`, and the `expected` result. Edits to either input take effect on the next run. Build the local grader image once from the Arena checkout, then start the server:
+Each task is a folder under `generated/` or `human/` in [the CodeBench directory](examples/codebench/) (`codebench/` under the input root, or `ARENA_CODEBENCH_TASKS`). The folder name is the task ID. It holds `task.txt`, the prompt, whose first line is the task title, and `checks.json`, the acceptance checks. The page lists the tasks grouped by origin, selects the first by default, and shows each prompt. A run records the task ID, title and origin.
+
+The grader image is shared by all tasks, so every task must ask for `ledger.py` defining `run(commands)` and a unittest module `test_ledger.py`. Each check in `checks.json` has a `title`, a list of `commands` passed to `run`, and the `expected` result. Arena reads the selected task's prompt and checks at launch, so edits take effect on the next run, and invalid checks stop the launch. To add a hand-written task, create `human/<task-id>/` with both files. Build the local grader image once from the Arena checkout, then start the server:
 
 ```bash
 docker build -t ai-arena-codebench:v1 docker/codebench
 cargo run -- serve
 ```
 
-Choose an agent and select **Generate and score**. The run page shows both source files, physical and nonblank/noncomment line counts, function and class counts, Ruff lint findings, and unit test results. Coverage shows how many executable lines in `ledger.py` the model's own tests exercised, with the missing line numbers. The automated correctness score is the number of acceptance checks passed. Code size and coverage are descriptive metrics.
+Choose an agent and a task, and select **Generate and score**. The run page shows both source files, physical and nonblank/noncomment line counts, function and class counts, Ruff lint findings, and unit test results. Coverage shows how many executable lines in `ledger.py` the model's own tests exercised, with the missing line numbers. The automated correctness score is the number of acceptance checks passed. Code size and coverage are descriptive metrics.
 
 Under **Your review**, write your notes and optionally give the code a quality rating from 1 to 5. You can return to the run and edit the review. Enable **Save results** before launching to persist the source, automated score, and timestamped review together in the run's JSON report. Recorded runs appear in CodeBench history after a restart. Practice runs and reviews last for the server session. Reports default to the local data directory under `ai-arena/codebench/`; set `ARENA_CODEBENCH_RESULTS` to choose another directory.
 
@@ -203,21 +216,21 @@ The Arena server needs access to Docker and the built image. Each grading stage 
 
 ### KubeBench
 
-Open **KubeBench** at `/kubebench`, choose an agent, and select a task or the full catalog. The machine running Arena needs a running Docker daemon and `kind` and `kubectl` on its PATH. Arena creates a fresh kind cluster for each task, seeds its `benchmark` namespace, and gives the agent the task prompt and observed resources. After the agent submits one structured action, Arena grades the live state and deletes the cluster. Setup and cleanup are visible on the run page.
+Open **KubeBench** at `/kubebench`, choose an agent, and select a task, all tasks of one origin, or the full catalog. The machine running Arena needs a running Docker daemon and `kind` and `kubectl` on its PATH. Arena creates a fresh kind cluster for each task, seeds its `benchmark` namespace, and gives the agent the task prompt and observed resources. After the agent submits one structured action, Arena grades the live state and deletes the cluster. Setup and cleanup are visible on the run page.
 
-**Matrix** (`/kubebench/matrix`) runs every selected agent against every checked task once. Two agents and three tasks produce six runs. The server processes one pairing at a time per matrix and keeps going when you close the tab. Open a cell in the results table to see the action and grading evidence.
+**Matrix** (`/kubebench/matrix`) runs every selected agent against every checked task once. **All generated tasks** and **All human tasks** check or clear the tasks of one origin. Two agents and three tasks produce six runs. The server processes one pairing at a time per matrix and keeps going when you close the tab. Open a cell in the results table to see the action and grading evidence.
 
 **Run history** (`/kubebench/history`) lists Single and Matrix runs, newest first. Practice runs are visible for the current server session. With **Save results** checked at launch, matrix progress is saved as the run proceeds. If the server stops, the history entry shows the interrupted matrix and the results recorded so far.
 
 #### Private task catalog
 
-Edit private tasks in `test_data/kubebench/tasks/` and commit them inside the submodule. To use another directory, set `ARENA_KUBEBENCH_TASKS` before starting the server. The picker reloads the catalog when opened, and each run takes a snapshot of its selected definitions at launch. To try the public example on its own, run this from the checkout:
+Edit private tasks in `test_data/kubebench/tasks/generated/` or `test_data/kubebench/tasks/human/` and commit them inside the submodule. To use another directory, set `ARENA_KUBEBENCH_TASKS` before starting the server. It names the directory that holds `generated/` and `human/`. The picker reloads the catalog when opened, and each run takes a snapshot of its selected definitions at launch. To try the public example on its own, run this from the checkout:
 
 ```bash
 ARENA_KUBEBENCH_TASKS="$PWD/examples/kubebench/tasks" cargo run -- serve
 ```
 
-Each task is one JSON file. Its filename without the extension is the task ID. Use letters, digits, hyphens or underscores. The ID `all` selects the full catalog. Start with [the public example](examples/kubebench/tasks/example-quota.json).
+Each task is one JSON file in `generated/` or `human/`. Its filename without the extension is the task ID, unique across both folders. Use letters, digits, hyphens or underscores. The ID `all` selects the full catalog. The picker shows each task's origin, and the run page shows it for each result. To add a hand-written task, put its file in `human/`. Start with [the public example](examples/kubebench/tasks/generated/example-quota.json).
 
 | Field | Meaning |
 | --- | --- |
@@ -232,7 +245,7 @@ Practice reports stay in memory. With **Save results** checked, reports go to th
 
 ### Tool Calling
 
-Open **Tool Calling** at `/toolbench`. Choose a provider and then a model to add it to a comparison. Choose **Custom model** to add a model once or save it to the picker for future runs. **Edit model IDs** accepts a pasted list of `provider:model` names. Select **Offline mock** to exercise the runner without provider calls. An empty group filter selects the whole dataset. Under **Key profiles**, choose a named Toolbench key for the run or select a different key for each provider. Adding a model selects the first key whose name starts with its provider, ignoring case. You can override that choice or select **Use run default**. Unattended runs require credentials that toolbench can read without prompting.
+Open **Tool Calling** at `/toolbench`. Choose a provider and then a model to add it to a comparison. Choose **Custom model** to add a model once or save it to the picker for future runs. **Edit model IDs** accepts a pasted list of `provider:model` names. Select **Offline mock** to exercise the runner without provider calls. An empty group filter selects the whole dataset. **Test origin** runs all tests, only generated tests, or only hand-written tests; it passes `--origin` to the runner, and the run page and history show it beside the group filter. Arena refuses an origin whose folder has no test cases. Under **Key profiles**, choose a named Toolbench key for the run or select a different key for each provider. Adding a model selects the first key whose name starts with its provider, ignoring case. You can override that choice or select **Use run default**. Unattended runs require credentials that toolbench can read without prompting.
 
 Each launch runs the sibling `toolbench run` with uploads disabled. Open a run to see progress, per-model accuracy and failure counts, and the expected and selected tools for each case. Benchmark history survives server restarts.
 
@@ -240,7 +253,7 @@ Each launch runs the sibling `toolbench run` with uploads disabled. Open a run t
 | --- | --- |
 | `ARENA_TOOLBENCH_MODELS` | User config directory under `ai_arena/toolbench-models.toml` (on Linux, `~/.config/ai_arena/toolbench-models.toml` by default) |
 | `ARENA_TOOLBENCH_BIN` | Sibling `../tool_call_tests/target/{release,debug}/toolbench`, then `toolbench` on PATH |
-| `ARENA_TOOLBENCH_DATA` | `toolbench/` under the input root, containing `tools/` and `test_cases/` |
+| `ARENA_TOOLBENCH_DATA` | `toolbench/` under the input root, containing `tools/` and `test_cases/` (with `generated/` and `human/`) |
 | `ARENA_TOOLBENCH_RESULTS` | User-local data directory under `ai-arena/toolbench/` (on Linux, `~/.local/share/ai-arena/toolbench/` by default) |
 
 The picker starts with Arena presets. **Save & add** writes the full list to the local TOML file. You can also edit its `models` array directly. Presets are model IDs for the runner’s providers. Availability depends on provider access or which Ollama models are installed.

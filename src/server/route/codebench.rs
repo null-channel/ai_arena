@@ -1,7 +1,13 @@
 use super::{batch::roster_agents, private_response};
 use crate::{
     agent_config::build_agent,
-    server::{codebench::Report, error::AppError, htmx, state::AppState},
+    inputs::Origin,
+    server::{
+        codebench::{Report, Task},
+        error::AppError,
+        htmx,
+        state::AppState,
+    },
 };
 use askama::Template;
 use axum::{
@@ -28,7 +34,9 @@ pub(super) fn routes() -> Router<AppState> {
 struct Setup {
     agent: String,
     runs: Vec<Report>,
-    task: String,
+    /// Tasks grouped by origin, only origins that have tasks.
+    groups: Vec<(Origin, Vec<Task>)>,
+    catalog_error: Option<String>,
 }
 
 #[derive(Template)]
@@ -60,12 +68,29 @@ fn page(state: &AppState, template: impl Template) -> Result<Html<String>, AppEr
 async fn index(State(state): State<AppState>) -> Result<Html<String>, AppError> {
     let defaults = state.form_defaults.lock().await.agent_one.clone();
     let choices = state.agent_choices().await;
+    let (tasks, catalog_error) = match state.codebench.catalog().await {
+        Ok(tasks) => (tasks, None),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
+    let groups = Origin::ALL
+        .into_iter()
+        .map(|origin| {
+            let members: Vec<_> = tasks
+                .iter()
+                .filter(|t| t.origin == origin)
+                .cloned()
+                .collect();
+            (origin, members)
+        })
+        .filter(|(_, members)| !members.is_empty())
+        .collect();
     page(
         &state,
         Setup {
             agent: htmx::render_agent("slot1", 1, &defaults, &choices, false),
             runs: state.codebench.history().await.map_err(error)?,
-            task: state.codebench.task().await.map_err(error)?,
+            groups,
+            catalog_error,
         },
     )
 }
@@ -91,7 +116,7 @@ async fn start(
     };
     let id = state
         .codebench
-        .start(agent, model, mode)
+        .start(agent, model, mode, fields.get("task").map(String::as_str))
         .await
         .map_err(error)?;
     Ok(Redirect::to(&format!("/codebench/{id}")))

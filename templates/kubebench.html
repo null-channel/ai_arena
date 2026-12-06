@@ -11,7 +11,8 @@
             </fieldset>
             <fieldset><legend>Tasks</legend>
                 <label class="check-option"><input type="checkbox" data-bench-all{% if tasks.is_empty() %} disabled{% else %} checked{% endif %}>Run all tests</label>
-                {% for task in tasks %}<label class="check-option"><input type="checkbox" name="task:{{ task.id }}" checked data-bench-task>{{ task.title }}</label>{% endfor %}
+                {% for (origin, count) in origins %}<label class="check-option"><input type="checkbox" data-bench-origin="{{ origin.name() }}" checked>All {{ origin.name() }} tasks ({{ count }})</label>{% endfor %}
+                {% for task in tasks %}<label class="check-option"><input type="checkbox" name="task:{{ task.id }}" checked data-bench-task data-origin="{{ task.origin.name() }}">{{ task.title }} · {{ task.origin.label() }}</label>{% endfor %}
             </fieldset>
             <output class="schedule-count" data-bench-count data-limit="{{ limit }}" aria-live="polite">1 agent × {{ tasks.len() }} tasks</output>
             <div id="matrix-feedback" role="alert"></div>
@@ -19,7 +20,8 @@
             {{ agent|safe }}
             <label>Task<select name="suite">
                 {% if !tasks.is_empty() %}<option value="all"{% if selection == "all" %} selected{% endif %}>All tasks ({{ tasks.len() }})</option>{% endif %}
-                {% for task in tasks %}<option value="{{ task.id }}"{% if selection == task.id %} selected{% endif %}>{{ task.title }}</option>{% endfor %}
+                {% for (origin, count) in origins %}{% let value = format!("origin:{}", origin.name()) %}<option value="{{ value }}"{% if selection == value %} selected{% endif %}>All {{ origin.name() }} tasks ({{ count }})</option>{% endfor %}
+                {% for task in tasks %}<option value="{{ task.id }}"{% if selection == task.id %} selected{% endif %}>{{ task.title }} · {{ task.origin.label() }}</option>{% endfor %}
             </select></label>
             {% endif %}
             <button type="submit"{% if tasks.is_empty() %} disabled{% endif %}>{% if matrix %}Start matrix{% else %}Start benchmark{% endif %}</button>

@@ -25,7 +25,7 @@
         <tr><td colspan="7"><details id="reply-{{ run.id }}-{{ seat }}-{{ loop.index }}" hx-preserve><summary>Task details</summary>
         {% if let Some(host) = attempt.inference_host %}<p>Inference host · {{ host }}</p>{% endif %}
         {% if attempt.reported_cost_usd.is_some() %}<p>Reported cost · {{ attempt.cost_label(agent.rates) }}</p>{% endif %}
-        <p>{{ task.prompt }}</p><p>Expected answer</p><pre>{{ task.expected }}</pre><p>Agent response</p><pre>{{ attempt.reply }}</pre></details></td></tr>
+        <p>Origin · {{ task.origin.label() }}</p><p>{{ task.prompt }}</p><p>Expected answer</p><pre>{{ task.expected }}</pre><p>Agent response</p><pre>{{ attempt.reply }}</pre></details></td></tr>
         {% endfor %}</tbody></table></div>
         {% else %}<p class="empty">No completed attempts.</p>{% endif %}
         </section>

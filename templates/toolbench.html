@@ -31,6 +31,10 @@
                 </details>
             </fieldset>
             <label>Groups (comma-separated) <input name="subset" placeholder="All groups" value="{{ settings.subset }}"></label>
+            <label>Test origin<select name="origin">
+                <option value=""{% if settings.origin_name().is_empty() %} selected{% endif %}>All tests</option>
+                {% for origin in origins %}<option value="{{ origin.name() }}"{% if settings.origin_name() == origin.name() %} selected{% endif %}>{{ origin.label() }}</option>{% endfor %}
+            </select></label>
             <fieldset data-key-profiles>
                 <legend>Key profiles</legend>
                 {% if key_error %}<p class="notice failure" role="status">Could not load Toolbench’s named keys.</p>{% endif %}
