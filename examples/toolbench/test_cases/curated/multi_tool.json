@@ -1,7 +1,7 @@
 [
   {
     "id": "multi_tool__search_then_timer",
-    "family": "multi_tool",
+    "group": "multi_tool",
     "prompt": "Find my note about the pasta recipe, then start a timer for the number of minutes it says to boil.",
     "expected_tools": ["search_notes", "start_timer_minutes"],
     "mode": "sequence",
@@ -9,7 +9,7 @@
   },
   {
     "id": "multi_tool__note_and_timer",
-    "family": "multi_tool",
+    "group": "multi_tool",
     "prompt": "Save a note titled Tea that says steep for three minutes, and start a 180 second timer.",
     "expected_tools": ["create_note", "start_timer_seconds"],
     "mode": "parallel",

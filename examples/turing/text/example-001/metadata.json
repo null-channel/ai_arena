@@ -1,7 +1,8 @@
 {
   "id": "example-001",
   "title": "Four lines about hope",
+  "modality": "text",
   "true_source": "Human",
   "display_file": "artifact.md",
-  "credit": "Emily Dickinson, Poems: Second Series (1891). Public domain."
+  "source_detail": "Emily Dickinson, Poems: Second Series (1891). Public domain."
 }

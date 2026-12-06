@@ -40,7 +40,7 @@ async fn review_is_stored_with_the_score_and_rendered_after_restart() {
         submission: Some(submission()),
         score: Some(grader::Score {
             checks: vec![grader::Check {
-                name: "Empty ledger".into(),
+                title: "Empty ledger".into(),
                 passed: true,
                 detail: String::new(),
             }],
@@ -225,9 +225,23 @@ async fn reads_edited_codebench_inputs_and_rejects_invalid_checks_before_launch(
     assert!(state.codebench.history().await.unwrap().is_empty());
     tokio::fs::write(
         &checks,
-        r#"[{"name":"fixture","commands":[],"expected":[]}]"#,
+        r#"[{"title":"fixture","commands":[],"expected":[]}]"#,
     )
     .await
     .unwrap();
     assert_eq!(state.codebench.checks().await.unwrap().len(), 1);
+}
+
+#[test]
+fn saved_scores_with_the_old_check_name_key_keep_their_titles() {
+    let score: grader::Score = serde_json::from_str(
+        r#"{"sizes":null,"suite":null,"checks":[{"name":"Old check","passed":true,"detail":""}],"errors":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(score.checks[0].title, "Old check");
+    assert!(
+        serde_json::to_string(&score.checks[0])
+            .unwrap()
+            .contains(r#""title":"Old check""#)
+    );
 }

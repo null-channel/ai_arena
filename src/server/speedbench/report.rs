@@ -9,7 +9,8 @@ use uuid::Uuid;
 #[derive(Clone, Deserialize, Serialize)]
 pub(in crate::server) struct Task {
     pub id: String,
-    #[serde(default, rename = "group")]
+    /// Saved reports written before the key became `groups` use `group`.
+    #[serde(default, alias = "group")]
     pub groups: Vec<String>,
     pub title: String,
     pub prompt: String,

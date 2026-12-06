@@ -57,7 +57,7 @@ All six tools read from one input root. Arena uses `test_data/` when the private
 | CodeBench | [codebench/](examples/codebench/) — `task.txt` and `checks.json` | `ARENA_CODEBENCH_TASKS` (directory) |
 | KubeBench | [kubebench/tasks/](examples/kubebench/tasks) — one JSON file per task | `ARENA_KUBEBENCH_TASKS` (directory) |
 | Tool Calling | [toolbench/](examples/toolbench) — `tools/` and `test_cases/` | `ARENA_TOOLBENCH_DATA` (directory) |
-| Turing Test | [turing/](examples/turing) — sample metadata and media by category | `ARENA_TURING_CONTENT` (directory) |
+| Turing Test | [turing/](examples/turing) — sample metadata and media by modality | `ARENA_TURING_CONTENT` (directory) |
 
 The links above go to the public examples, which show each format. The private repository uses the same layout.
 
@@ -170,13 +170,13 @@ Run `cargo run -- serve` and open **SpeedBench** at `/speedbench`. Choose one to
 
 SpeedBench reads [the task file](examples/speedbench/v1.json) when the setup page opens and again when a run starts. The default path under the input root is `speedbench/v1.json`. Set `ARENA_SPEEDBENCH_TASKS` to use a different file. Refresh the page after editing. Each run keeps its own snapshot of the selected tasks and answer keys.
 
-Add one object per task to the JSON array. Give it a unique `id` and list any group names in `group`:
+Add one object per task to the JSON array. Give it a unique `id` and list any group names in `groups`:
 
 ```json
-{"id":"count-errors","group":["lite","logs"],"title":"Count errors","prompt":"How many ERROR entries are in [INFO, ERROR, ERROR]? Return an integer.","expected":2}
+{"id":"count-errors","groups":["lite","logs"],"title":"Count errors","prompt":"How many ERROR entries are in [INFO, ERROR, ERROR]? Return an integer.","expected":2}
 ```
 
-Groups appear automatically. When present, `lite` is selected by default. Select any combination of groups and individual tasks, or choose **All tasks**. Overlapping tasks run once per round in file order. Tasks without a `group` field are available under **Individual tasks** and **All tasks**.
+Groups appear automatically. When present, `lite` is selected by default. Select any combination of groups and individual tasks, or choose **All tasks**. Overlapping tasks run once per round in file order. Tasks without a `groups` field are available under **Individual tasks** and **All tasks**.
 
 Each prompt asks for a JSON object with one `answer` field. Accuracy is the fraction of completed attempts whose JSON value matches the answer key. Incorrect or malformed replies, request errors, and 90-second timeouts each count as a miss. Median response time measures the full round trip for returned replies and excludes time waiting for an available slot.
 
@@ -188,7 +188,7 @@ Results update as each attempt finishes. Open a task to inspect its prompt, expe
 
 Open **CodeBench** at `/codebench` to have an Arena agent generate a medium-sized Python inventory ledger and its unit tests. Every model receives the same versioned task covering reservations, shipping, transfers, snapshots, validation, and atomic batches.
 
-Arena reads the ledger prompt and acceptance checks at launch. Edits to either input take effect on the next run. Build the local grader image once from the Arena checkout, then start the server:
+Arena reads the ledger prompt and acceptance checks at launch. Each check in `checks.json` has a `title`, a list of `commands`, and the `expected` result. Edits to either input take effect on the next run. Build the local grader image once from the Arena checkout, then start the server:
 
 ```bash
 docker build -t ai-arena-codebench:v1 docker/codebench
@@ -203,7 +203,7 @@ The Arena server needs access to Docker and the built image. Each grading stage 
 
 ### KubeBench
 
-Open **KubeBench** at `/kubebench`, choose an agent, and select a task or the full catalog. The machine running Arena needs a running Docker daemon and `kind` and `kubectl` on its PATH. Arena creates a fresh kind cluster for each task, seeds its `benchmark` namespace, and gives the agent the goal and observed resources. After the agent submits one structured action, Arena grades the live state and deletes the cluster. Setup and cleanup are visible on the run page.
+Open **KubeBench** at `/kubebench`, choose an agent, and select a task or the full catalog. The machine running Arena needs a running Docker daemon and `kind` and `kubectl` on its PATH. Arena creates a fresh kind cluster for each task, seeds its `benchmark` namespace, and gives the agent the task prompt and observed resources. After the agent submits one structured action, Arena grades the live state and deletes the cluster. Setup and cleanup are visible on the run page.
 
 **Matrix** (`/kubebench/matrix`) runs every selected agent against every checked task once. Two agents and three tasks produce six runs. The server processes one pairing at a time per matrix and keeps going when you close the tab. Open a cell in the results table to see the action and grading evidence.
 
@@ -221,7 +221,7 @@ Each task is one JSON file. Its filename without the extension is the task ID. U
 
 | Field | Meaning |
 | --- | --- |
-| `title`, `goal` | Picker label and the instruction sent to the agent |
+| `title`, `prompt` | Picker label and the instruction sent to the agent |
 | `cluster.workers` | Number of worker nodes in addition to one control plane, from zero (default) to three |
 | `resources` | Kubernetes manifests for Deployments, Services, Pods and ResourceQuotas. Omit `metadata.namespace`. For a fixture container, `$KUBEBENCH_PAUSE_IMAGE` selects the kind node’s sandbox image. |
 | `checks` | All checks must pass. A `field` check compares a JSON pointer on a named observed resource to `equals`. A `ready_endpoints` check matches a Service’s ready endpoint identities to the Pods with the specified `pod_labels`. |
@@ -232,7 +232,7 @@ Practice reports stay in memory. With **Save results** checked, reports go to th
 
 ### Tool Calling
 
-Open **Tool Calling** at `/toolbench`. Choose a provider and then a model to add it to a comparison. Choose **Custom model** to add a model once or save it to the picker for future runs. **Edit model IDs** accepts a pasted list of `provider:model` names. Select **Offline mock** to exercise the runner without provider calls. An empty family filter selects the whole dataset. Under **Key profiles**, choose a named Toolbench key for the run or select a different key for each provider. Adding a model selects the first key whose name starts with its provider, ignoring case. You can override that choice or select **Use run default**. Unattended runs require credentials that toolbench can read without prompting.
+Open **Tool Calling** at `/toolbench`. Choose a provider and then a model to add it to a comparison. Choose **Custom model** to add a model once or save it to the picker for future runs. **Edit model IDs** accepts a pasted list of `provider:model` names. Select **Offline mock** to exercise the runner without provider calls. An empty group filter selects the whole dataset. Under **Key profiles**, choose a named Toolbench key for the run or select a different key for each provider. Adding a model selects the first key whose name starts with its provider, ignoring case. You can override that choice or select **Use run default**. Unattended runs require credentials that toolbench can read without prompting.
 
 Each launch runs the sibling `toolbench run` with uploads disabled. Open a run to see progress, per-model accuracy and failure counts, and the expected and selected tools for each case. Benchmark history survives server restarts.
 

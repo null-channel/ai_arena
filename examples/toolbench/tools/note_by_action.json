@@ -1,6 +1,6 @@
 [
   {
-    "family": "note_by_action",
+    "group": "note_by_action",
     "name": "create_note",
     "description": "Save a new note with a title and body.",
     "parameters": {
@@ -13,7 +13,7 @@
     }
   },
   {
-    "family": "note_by_action",
+    "group": "note_by_action",
     "name": "search_notes",
     "description": "Find existing notes whose title or body matches a query.",
     "parameters": {

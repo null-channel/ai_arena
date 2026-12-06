@@ -30,7 +30,7 @@
                     <label>One per line <textarea name="models" rows="3" placeholder="openai:gpt-5.4-nano&#10;ollama:qwen3">{{ settings.models }}</textarea></label>
                 </details>
             </fieldset>
-            <label>Families (comma-separated) <input name="subset" placeholder="All families" value="{{ settings.subset }}"></label>
+            <label>Groups (comma-separated) <input name="subset" placeholder="All groups" value="{{ settings.subset }}"></label>
             <fieldset data-key-profiles>
                 <legend>Key profiles</legend>
                 {% if key_error %}<p class="notice failure" role="status">Could not load Toolbench’s named keys.</p>{% endif %}

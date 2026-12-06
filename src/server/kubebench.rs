@@ -24,8 +24,9 @@ pub(super) struct Case {
     pub agent: String,
     #[serde(default)]
     pub title: String,
-    #[serde(default)]
-    pub goal: String,
+    /// Saved reports written before the rename use `goal`.
+    #[serde(default, alias = "goal")]
+    pub prompt: String,
     pub status: String,
     pub action: String,
     pub evidence: String,
@@ -124,7 +125,7 @@ impl Kubebench {
                 cases.push(Case {
                     task: task.id.clone(),
                     title: task.title.clone(),
-                    goal: task.goal.clone(),
+                    prompt: task.prompt.clone(),
                     agent: if matrix {
                         format!("Agent {} · {model}", index + 1)
                     } else {
@@ -272,7 +273,7 @@ impl Kubebench {
         let request = MoveRequest {
             turn_index: 0,
             game_id: "kubebench".into(),
-            state: json!({"task":task.goal, "resources":observed}),
+            state: json!({"task":task.prompt, "resources":observed}),
             expected_move_schema: action_schema(),
             instructions: Some("You operate Kubernetes workloads. Inspect the supplied resources and return one JSON action to accomplish the task.".into()),
         };
@@ -420,10 +421,9 @@ mod tests {
         stored["running"] = json!(true);
         stored["matrix"] = json!(true);
         for status in ["Running", "Queued"] {
-            stored["cases"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({"task":"demo","status":status,"action":"","evidence":""}));
+            stored["cases"].as_array_mut().unwrap().push(
+                json!({"task":"demo","goal":"Old goal","status":status,"action":"","evidence":""}),
+            );
         }
         let run = read(&stored);
         assert!(!run.running);
@@ -431,5 +431,6 @@ mod tests {
         assert_eq!(run.passed(), 1);
         assert_eq!(run.cases[1].status, "Interrupted");
         assert_eq!(run.cases[2].status, "Skipped");
+        assert_eq!(run.cases[1].prompt, "Old goal");
     }
 }

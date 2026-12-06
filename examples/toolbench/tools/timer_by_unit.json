@@ -1,6 +1,6 @@
 [
   {
-    "family": "timer_by_unit",
+    "group": "timer_by_unit",
     "name": "start_timer_seconds",
     "description": "Start a countdown timer. The duration is given in seconds.",
     "parameters": {
@@ -13,7 +13,7 @@
     }
   },
   {
-    "family": "timer_by_unit",
+    "group": "timer_by_unit",
     "name": "start_timer_minutes",
     "description": "Start a countdown timer. The duration is given in minutes.",
     "parameters": {

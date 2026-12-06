@@ -29,8 +29,8 @@ fn bench(directory: &Path) -> Speedbench {
 
 fn fixture_tasks() -> Value {
     json!([
-        {"id":"arithmetic", "title":"Add", "prompt":"What is 1600 + 10?", "expected":1610, "group":["lite","mixed"]},
-        {"id":"classify", "title":"Classify", "prompt":"Classify an invoice dispute.", "expected":"billing", "group":["mixed"]},
+        {"id":"arithmetic", "title":"Add", "prompt":"What is 1600 + 10?", "expected":1610, "groups":["lite","mixed"]},
+        {"id":"classify", "title":"Classify", "prompt":"Classify an invoice dispute.", "expected":"billing", "groups":["mixed"]},
         {"id":"legacy", "title":"Legacy task", "prompt":"Return true.", "expected":true}
     ])
 }
@@ -305,4 +305,14 @@ fn reported_cost_precedes_estimates_and_old_reports_keep_their_estimates() {
         score.attempts.push(attempt);
     }
     assert_eq!(score.total_cost(), "$0.003140");
+}
+
+#[test]
+fn saved_reports_with_the_old_group_key_keep_their_groups() {
+    let task: Task = serde_json::from_value(json!({
+        "id":"old", "title":"Old", "prompt":"p", "expected":1, "group":["lite"]
+    }))
+    .unwrap();
+    assert_eq!(task.groups, ["lite"]);
+    assert!(serde_json::to_value(&task).unwrap()["groups"] == json!(["lite"]));
 }

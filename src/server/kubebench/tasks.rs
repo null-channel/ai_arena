@@ -12,7 +12,7 @@ pub(in crate::server) struct Task {
     #[serde(skip)]
     pub id: String,
     pub title: String,
-    pub goal: String,
+    pub prompt: String,
     #[serde(default)]
     pub cluster: ClusterSetup,
     pub resources: Vec<Value>,
@@ -88,11 +88,11 @@ pub(in crate::server) async fn load(dir: &Path) -> Result<Vec<Task>, String> {
 impl Task {
     fn validate(&self) -> Result<(), &'static str> {
         if self.title.trim().is_empty()
-            || self.goal.trim().is_empty()
+            || self.prompt.trim().is_empty()
             || self.resources.is_empty()
             || self.checks.is_empty()
         {
-            return Err("Provide a title, goal, resources and grading checks.");
+            return Err("Provide a title, prompt, resources and grading checks.");
         }
         if self.cluster.workers > 3 {
             return Err("A task can request up to three kind workers.");
@@ -323,7 +323,7 @@ mod tests {
         let path = dir.path().join("custom.json");
         let mut definition = json!({
             "title": "Quota fixture",
-            "goal": "Update the quota.",
+            "prompt": "Update the quota.",
             "resources": [{"kind":"ResourceQuota", "metadata":{"name":"fixture"}}],
             "checks": [{"check":"field", "kind":"ResourceQuota", "name":"fixture",
                 "path":"/hard", "equals":{"services":"4","pods":"6"}}]

@@ -6,7 +6,7 @@
         {% if let Some(score) = run.score %}
         <h2>Automated score</h2>
         {% if !score.checks.is_empty() %}<p><strong>{{ score.passed() }} / {{ score.checks.len() }} acceptance checks passed</strong></p>
-        <ul>{% for check in score.checks %}<li>{{ check.name }} · {% if check.passed %}Passed{% else %}Failed<pre>{{ check.detail }}</pre>{% endif %}</li>{% endfor %}</ul>{% endif %}
+        <ul>{% for check in score.checks %}<li>{{ check.title }} · {% if check.passed %}Passed{% else %}Failed<pre>{{ check.detail }}</pre>{% endif %}</li>{% endfor %}</ul>{% endif %}
         {% if let Some(sizes) = score.sizes %}
         <div class="table-scroll"><table><caption>Static analysis</caption>
             <thead><tr><th>File</th><th>Physical lines</th><th>Nonblank, noncomment lines</th><th>Functions</th><th>Classes</th><th>Ruff findings</th></tr></thead>

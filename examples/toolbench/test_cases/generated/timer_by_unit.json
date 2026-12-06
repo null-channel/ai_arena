@@ -1,13 +1,13 @@
 [
   {
     "id": "timer_by_unit__seconds",
-    "family": "timer_by_unit",
+    "group": "timer_by_unit",
     "prompt": "Set a timer for 45 seconds.",
     "expected_tools": ["start_timer_seconds"]
   },
   {
     "id": "timer_by_unit__minutes",
-    "family": "timer_by_unit",
+    "group": "timer_by_unit",
     "prompt": "Start a 20 minute timer called laundry.",
     "expected_tools": ["start_timer_minutes"]
   }

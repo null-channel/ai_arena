@@ -1,13 +1,13 @@
 [
   {
     "id": "note_by_action__create",
-    "family": "note_by_action",
+    "group": "note_by_action",
     "prompt": "Write down a note titled Groceries that says milk, eggs and bread.",
     "expected_tools": ["create_note"]
   },
   {
     "id": "note_by_action__search",
-    "family": "note_by_action",
+    "group": "note_by_action",
     "prompt": "Which of my notes mention the dentist?",
     "expected_tools": ["search_notes"]
   }

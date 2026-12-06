@@ -28,8 +28,8 @@ struct Metadata {
 pub(super) fn library(root: &Path) -> io::Result<Vec<Sample>> {
     let root = root.canonicalize()?;
     let mut samples = Vec::new();
-    for category in ["text", "art_visual", "voice", "music"] {
-        let directory = root.join(category);
+    for modality in ["text", "art_visual", "voice", "music"] {
+        let directory = root.join(modality);
         if !directory.is_dir() {
             continue;
         }

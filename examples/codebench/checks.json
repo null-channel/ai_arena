@@ -1,6 +1,6 @@
 [
-  {"name":"No commands","commands":[],"expected":{"stock":[],"snapshots":[],"errors":[]}},
-  {"name":"Add and remove","commands":[["add","nut",3],["add","bolt",7],["remove","bolt",2],["add","nut",1]],"expected":{"stock":[["bolt",5],["nut",4]],"snapshots":[],"errors":[]}},
-  {"name":"Snapshots keep earlier counts","commands":[["add","washer",6],["snapshot"],["remove","washer",6],["add","bolt",1],["snapshot"]],"expected":{"stock":[["bolt",1]],"snapshots":[[["washer",6]],[["bolt",1]]],"errors":[]}},
-  {"name":"Skipped entries are reported","commands":[["add","",2],["add","nut",0],["remove","nut",1],["discard","nut",1],["add","nut",2],["remove","nut",3]],"expected":{"stock":[["nut",2]],"snapshots":[],"errors":[0,1,2,3,5]}}
+  {"title":"No commands","commands":[],"expected":{"stock":[],"snapshots":[],"errors":[]}},
+  {"title":"Add and remove","commands":[["add","nut",3],["add","bolt",7],["remove","bolt",2],["add","nut",1]],"expected":{"stock":[["bolt",5],["nut",4]],"snapshots":[],"errors":[]}},
+  {"title":"Snapshots keep earlier counts","commands":[["add","washer",6],["snapshot"],["remove","washer",6],["add","bolt",1],["snapshot"]],"expected":{"stock":[["bolt",1]],"snapshots":[[["washer",6]],[["bolt",1]]],"errors":[]}},
+  {"title":"Skipped entries are reported","commands":[["add","",2],["add","nut",0],["remove","nut",1],["discard","nut",1],["add","nut",2],["remove","nut",3]],"expected":{"stock":[["nut",2]],"snapshots":[],"errors":[0,1,2,3,5]}}
 ]

@@ -61,14 +61,16 @@ impl TestStats {
 
 #[derive(Deserialize)]
 pub(super) struct Case {
-    name: String,
+    title: String,
     commands: Value,
     expected: Value,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(in crate::server) struct Check {
-    pub name: String,
+    /// Saved reports written before the rename use `name`.
+    #[serde(alias = "name")]
+    pub title: String,
     pub passed: bool,
     pub detail: String,
 }
@@ -113,7 +115,7 @@ pub(super) async fn grade(submission: &Submission, cases: Vec<Case>) -> Score {
                         .collect()
                 };
                 score.checks.push(Check {
-                    name: case.name,
+                    title: case.title,
                     passed,
                     detail,
                 });

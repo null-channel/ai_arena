@@ -18,7 +18,7 @@
         {% for case in run.cases %}<article class="session-card" id="case-{{ loop.index }}">
             {% if !case.agent.is_empty() %}<p class="eyebrow">{{ case.agent }}</p>{% endif %}
             <div class="session-top"><h3>{% if case.title.is_empty() %}{{ case.task }}{% else %}{{ case.title }}{% endif %}</h3><span class="badge">{{ case.status }}</span></div>
-            {% if !case.goal.is_empty() %}<p>{{ case.goal }}</p>{% endif %}
+            {% if !case.prompt.is_empty() %}<p>{{ case.prompt }}</p>{% endif %}
             {% if !case.action.is_empty() %}<pre>{{ case.action }}</pre>{% endif %}
             {% if !case.evidence.is_empty() %}<p>{{ case.evidence }}</p>{% endif %}
         </article>{% endfor %}

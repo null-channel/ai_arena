@@ -1,6 +1,6 @@
 {
   "title": "Reserve Service capacity",
-  "goal": "Allow four Services in this namespace and keep the existing Pod limit.",
+  "prompt": "Allow four Services in this namespace and keep the existing Pod limit.",
   "cluster": { "workers": 0 },
   "resources": [
     {
