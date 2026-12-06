@@ -95,7 +95,13 @@ pub(super) fn open_batch(headers: &HeaderMap, mode: RunMode, id: &str) -> Respon
 pub(super) fn roster_agents(
     fields: &HashMap<String, String>,
 ) -> Result<Vec<crate::agent_config::AIAgentConfig>, String> {
-    let get = |key: &str| fields.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
+    roster_slots(fields)
+        .into_iter()
+        .map(|slot| roster_agent(fields, slot))
+        .collect()
+}
+
+pub(super) fn roster_slots(fields: &HashMap<String, String>) -> Vec<usize> {
     let mut slots: Vec<usize> = fields
         .keys()
         .filter_map(|key| {
@@ -106,27 +112,46 @@ pub(super) fn roster_agents(
         })
         .collect();
     slots.sort_unstable();
-    let mut agents = Vec::with_capacity(slots.len());
-    for slot in slots {
-        let field = |name: &str| get(&format!("slot{slot}_{name}"));
-        let config = AgentFormDefaults {
-            kind: field("kind")
-                .ok_or("Choose a provider for every agent.")?
-                .parse()?,
-            model: field("model").unwrap_or_default().to_owned(),
-            temp: field("temp")
+    slots.dedup();
+    slots
+}
+
+pub(super) fn roster_agent(
+    fields: &HashMap<String, String>,
+    slot: usize,
+) -> Result<crate::agent_config::AIAgentConfig, String> {
+    roster_agent_defaults(fields, slot)?.into_config()
+}
+
+pub(super) fn roster_agent_defaults(
+    fields: &HashMap<String, String>,
+    slot: usize,
+) -> Result<AgentFormDefaults, String> {
+    let get = |key: &str| fields.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
+    let field = |name: &str| get(&format!("slot{slot}_{name}"));
+    Ok(AgentFormDefaults {
+        kind: field("kind")
+            .ok_or("Choose a provider for every agent.")?
+            .parse()?,
+        model: field("model").unwrap_or_default().to_owned(),
+        temp: field("temp")
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| "Enter a numeric temperature.")?
+            .unwrap_or(0.7),
+        generation: crate::generation::GenerationSettings {
+            reasoning: field("reasoning").map(str::to_owned),
+            max_output_tokens: field("max_output_tokens")
                 .map(str::parse)
                 .transpose()
-                .map_err(|_| "Enter a numeric temperature.")?
-                .unwrap_or(0.7),
-            api_endpoint: field("api_endpoint").map(str::to_owned),
-            secret_profile: field("secret_profile").map(str::to_owned),
-            prompt_file: field("prompt_file").map(str::to_owned),
-            seed: None,
-        };
-        agents.push(config.into_config()?);
-    }
-    Ok(agents)
+                .map_err(|_| "Enter a positive output token limit.")?,
+        },
+        inference_host: field("inference_host").map(str::to_owned),
+        api_endpoint: field("api_endpoint").map(str::to_owned),
+        secret_profile: field("secret_profile").map(str::to_owned),
+        prompt_file: field("prompt_file").map(str::to_owned),
+        seed: None,
+    })
 }
 
 /// Answer a roster form: open the new batch, or show the error beside the form.

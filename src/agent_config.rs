@@ -19,6 +19,8 @@ use clap::ValueEnum;
 )]
 pub enum AgentKind {
     OpenAI,
+    #[value(name = "openrouter")]
+    OpenRouter,
     Anthropic,
     Gemini,
     Ollama,
@@ -51,7 +53,7 @@ impl AgentKind {
                 "gemini-1.5-pro",
                 "gemini-1.5-flash",
             ],
-            Self::Ollama => &["*"],
+            Self::Ollama | Self::OpenRouter => &["*"],
             Self::Anthropic => &[],
         }
     }
@@ -82,6 +84,7 @@ impl std::str::FromStr for AgentKind {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
+            "OpenRouter" => Ok(Self::OpenRouter),
             "OpenAI" => Ok(Self::OpenAI),
             "Anthropic" => Ok(Self::Anthropic),
             "Gemini" => Ok(Self::Gemini),
@@ -105,6 +108,13 @@ pub struct AIAgentConfig {
     pub secret_profile: Option<String>,
     #[serde(default)]
     pub api_endpoint: Option<String>,
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub generation: crate::generation::GenerationSettings,
+    /// OpenRouter provider slug. Omit to allow automatic routing.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_host: Option<String>,
     /// Optional UTF-8 file appended to the agent's system prompt. The file
     /// contents are never persisted in run history; only this path is stored.
     #[serde(default)]
@@ -153,11 +163,12 @@ pub fn build_agent(
     cfg: AIAgentConfig,
     secrets: &SecretsManager,
 ) -> Result<AIAgent, String> {
+    cfg.generation.validate(cfg.agent, &cfg.model)?;
     let name = format!("{:?}_{}", cfg.agent, index + 1);
     let prompt = load_prompt_file(cfg.prompt_file.as_deref());
     if cfg.agent == AgentKind::Ollama {
         let endpoint = cfg.api_endpoint.ok_or("Set the Ollama endpoint.")?;
-        return OllamaAgent::new(name, cfg.model, endpoint, cfg.temp, prompt)
+        return OllamaAgent::new(name, cfg.model, endpoint, cfg.temp, prompt, cfg.generation)
             .map(AIAgent::Ollama)
             .map_err(|e| e.to_string());
     }
@@ -176,7 +187,10 @@ pub fn build_agent(
         .as_deref()
         .into_iter()
         .chain(profile_paths.iter().map(String::as_str))
-        .chain(cfg.secret_profile.is_none().then_some("default"))
+        .chain(
+            (cfg.secret_profile.is_none() && cfg.agent != AgentKind::OpenRouter)
+                .then_some("default"),
+        )
         .find_map(|path| secrets.get(path))
         .or_else(|| std::env::var(&env_key).ok())
         .ok_or_else(|| {
@@ -187,14 +201,26 @@ pub fn build_agent(
         .supports_temperature(&cfg.model)
         .then_some(cfg.temp);
     match cfg.agent {
+        AgentKind::OpenRouter => Ok(AIAgent::OpenRouter(
+            crate::agents::openrouter::OpenRouterAgent::new(
+                name,
+                cfg.model,
+                key,
+                cfg.inference_host,
+                cfg.temp,
+                prompt,
+                cfg.generation,
+            ),
+        )),
         AgentKind::OpenAI => {
-            OpenAIAgent::new(name, &cfg.model, key, temperature, prompt).map(AIAgent::OpenAI)
+            OpenAIAgent::new(name, &cfg.model, key, temperature, prompt, cfg.generation)
+                .map(AIAgent::OpenAI)
         }
-        AgentKind::Anthropic => {
-            AnthropicAgent::new(name, &cfg.model, key, prompt).map(AIAgent::Anthropic)
-        }
+        AgentKind::Anthropic => AnthropicAgent::new(name, &cfg.model, key, prompt, cfg.generation)
+            .map(AIAgent::Anthropic),
         AgentKind::Gemini => {
-            GeminiAgent::new(name, &cfg.model, key, temperature, prompt).map(AIAgent::Gemini)
+            GeminiAgent::new(name, &cfg.model, key, temperature, prompt, cfg.generation)
+                .map(AIAgent::Gemini)
         }
         AgentKind::Ollama => unreachable!(),
     }
@@ -229,6 +255,7 @@ mod tests {
             mode: SecretMode::Secret,
             secrets,
             config_path: PathBuf::from("dummy"),
+            file_digest: None,
             encryption_key: None,
             salt: None,
         };
@@ -239,6 +266,8 @@ mod tests {
             seed: None,
             agent: AgentKind::OpenAI,
             secret_profile: Some("openai.general".to_string()),
+            generation: Default::default(),
+            inference_host: None,
             api_endpoint: None,
             prompt_file: None,
         };

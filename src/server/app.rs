@@ -19,14 +19,19 @@ pub async fn run_server(config: ServerConfig) -> Result<(), Box<dyn std::error::
     let listener = TcpListener::bind(addr).await?;
     let bound = listener.local_addr()?;
     println!("Server running on http://{}", bound);
+    println!("Benchmark inputs: {}", crate::inputs::root().display());
 
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
 fn load_secrets_manager() -> SecretsManager {
-    SecretsManager::load().unwrap_or_else(|e| {
-        eprintln!("Warning: Failed to load secrets: {}", e);
-        SecretsManager::load_from_path(std::path::Path::new("/dev/null")).unwrap()
+    SecretsManager::load().unwrap_or_else(|_| {
+        eprintln!("Could not load the Arena secrets file. Using environment credentials.");
+        SecretsManager::empty_at(&SecretsManager::default_config_path())
     })
 }

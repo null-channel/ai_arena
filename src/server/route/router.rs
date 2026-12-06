@@ -58,6 +58,8 @@ pub(in crate::server) fn build_router(
                 .route_layer(middleware::from_fn(super::private_response)),
         )
         .merge(games::routes())
+        .merge(super::codebench::routes())
+        .merge(super::speedbench::routes())
         .merge(super::kubebench::routes())
         .merge(super::toolbench::routes())
         .merge(super::turing::routes())
@@ -66,7 +68,7 @@ pub(in crate::server) fn build_router(
         .merge(bracket::routes())
         .merge(leaderboard::routes())
         .merge(runs::routes())
-        .merge(secrets::routes())
+        .merge(secrets::routes(&state))
         .merge(websocket::routes())
         .layer(
             CorsLayer::new()
@@ -115,7 +117,7 @@ async fn index_page(State(state): State<AppState>) -> Html<String> {
 }
 
 pub(super) async fn console_page(state: AppState, mode: RunMode) -> Html<String> {
-    let profiles = state.secrets.lock().await.key_names();
+    let choices = state.agent_choices().await;
     let defaults = state.form_defaults.lock().await.clone();
     let activity = if mode == RunMode::Single {
         htmx::render_games_fragment(&live_game_summaries(&state).await)
@@ -134,7 +136,7 @@ pub(super) async fn console_page(state: AppState, mode: RunMode) -> Html<String>
     };
     Html(htmx::render_index_page(
         state.mode(),
-        &profiles,
+        &choices,
         &defaults,
         &activity,
         mode,
@@ -230,6 +232,8 @@ mod tests {
                     temp: 0.2,
                     seed: Some(7),
                     secret_profile: Some("gemini.dev".to_string()),
+                    generation: Default::default(),
+                    inference_host: None,
                     api_endpoint: None,
                     prompt_file: None,
                 },
@@ -239,6 +243,8 @@ mod tests {
                     temp: 0.4,
                     seed: Some(8),
                     secret_profile: None,
+                    generation: Default::default(),
+                    inference_host: None,
                     api_endpoint: None,
                     prompt_file: None,
                 },

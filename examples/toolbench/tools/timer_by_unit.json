@@ -1,0 +1,28 @@
+[
+  {
+    "family": "timer_by_unit",
+    "name": "start_timer_seconds",
+    "description": "Start a countdown timer. The duration is given in seconds.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "duration": { "type": "integer", "description": "Length of the timer in seconds." },
+        "label": { "type": "string", "description": "Optional name shown when the timer ends." }
+      },
+      "required": ["duration"]
+    }
+  },
+  {
+    "family": "timer_by_unit",
+    "name": "start_timer_minutes",
+    "description": "Start a countdown timer. The duration is given in minutes.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "duration": { "type": "integer", "description": "Length of the timer in minutes." },
+        "label": { "type": "string", "description": "Optional name shown when the timer ends." }
+      },
+      "required": ["duration"]
+    }
+  }
+]

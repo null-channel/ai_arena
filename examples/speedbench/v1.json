@@ -1,0 +1,30 @@
+[
+  {
+    "id": "add-two-numbers",
+    "group": ["lite", "arithmetic"],
+    "title": "Add two numbers",
+    "prompt": "What is 17 + 26? Answer with an integer.",
+    "expected": 43
+  },
+  {
+    "id": "count-a-letter",
+    "group": ["lite", "text"],
+    "title": "Count a letter",
+    "prompt": "How many times does the letter a appear in the word banana? Answer with an integer.",
+    "expected": 3
+  },
+  {
+    "id": "largest-value",
+    "group": ["arithmetic"],
+    "title": "Find the largest value",
+    "prompt": "Which is the largest of 12, 47, 31 and 8? Answer with an integer.",
+    "expected": 47
+  },
+  {
+    "id": "reverse-a-word",
+    "group": ["text"],
+    "title": "Reverse a word",
+    "prompt": "Reverse the letters of the word arena. Answer with a lowercase string.",
+    "expected": "anera"
+  }
+]

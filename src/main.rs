@@ -4,6 +4,8 @@ mod agents;
 mod bracket;
 mod csv_runner;
 mod games;
+mod generation;
+mod inputs;
 mod secrets;
 mod server;
 mod storage;
@@ -75,10 +77,21 @@ pub struct ClapAgentConfig {
     agent_one_temp: f32,
     #[arg(value_enum, long, default_value_t = AgentKind::OpenAI )]
     agent_one_kind: AgentKind,
-    #[arg(long, default_value = "openai.general")]
+    #[arg(
+        long,
+        default_value = "openai.general",
+        default_value_if("agent_one_kind", "openrouter", None)
+    )]
     agent_one_secret_profile: Option<String>,
     #[arg(long, default_value = "http://192.168.1.104:11434")]
     agent_one_api_endpoint: Option<String>,
+    #[arg(long)]
+    agent_one_reasoning: Option<String>,
+    #[arg(long)]
+    agent_one_max_output_tokens: Option<std::num::NonZeroU32>,
+    /// OpenRouter inference provider slug
+    #[arg(long)]
+    agent_one_inference_host: Option<String>,
     /// Optional file containing additional instructions for agent one
     #[arg(long)]
     agent_one_prompt_file: Option<String>,
@@ -90,10 +103,21 @@ pub struct ClapAgentConfig {
     agent_two_temp: f32,
     #[arg(value_enum, long, default_value_t = AgentKind::Ollama )]
     agent_two_kind: AgentKind,
-    #[arg(long, default_value = "openai.general")]
+    #[arg(
+        long,
+        default_value = "openai.general",
+        default_value_if("agent_two_kind", "openrouter", None)
+    )]
     agent_two_secret_profile: Option<String>,
     #[arg(long, default_value = "http://192.168.1.104:11434")]
     agent_two_api_endpoint: Option<String>,
+    #[arg(long)]
+    agent_two_reasoning: Option<String>,
+    #[arg(long)]
+    agent_two_max_output_tokens: Option<std::num::NonZeroU32>,
+    /// OpenRouter inference provider slug
+    #[arg(long)]
+    agent_two_inference_host: Option<String>,
     /// Optional file containing additional instructions for agent two
     #[arg(long)]
     agent_two_prompt_file: Option<String>,
@@ -112,6 +136,11 @@ async fn main() {
                 temp: single_game_args.agent_config.agent_one_temp,
                 seed: Some(single_game_args.agent_config.agent_one_seed),
                 secret_profile: single_game_args.agent_config.agent_one_secret_profile,
+                generation: generation::GenerationSettings {
+                    reasoning: single_game_args.agent_config.agent_one_reasoning,
+                    max_output_tokens: single_game_args.agent_config.agent_one_max_output_tokens,
+                },
+                inference_host: single_game_args.agent_config.agent_one_inference_host,
                 api_endpoint: single_game_args.agent_config.agent_one_api_endpoint,
                 prompt_file: single_game_args.agent_config.agent_one_prompt_file,
             };
@@ -121,12 +150,23 @@ async fn main() {
                 temp: single_game_args.agent_config.agent_two_temp,
                 seed: Some(single_game_args.agent_config.agent_two_seed),
                 secret_profile: single_game_args.agent_config.agent_two_secret_profile,
+                generation: generation::GenerationSettings {
+                    reasoning: single_game_args.agent_config.agent_two_reasoning,
+                    max_output_tokens: single_game_args.agent_config.agent_two_max_output_tokens,
+                },
+                inference_host: single_game_args.agent_config.agent_two_inference_host,
                 api_endpoint: single_game_args.agent_config.agent_two_api_endpoint,
                 prompt_file: single_game_args.agent_config.agent_two_prompt_file,
             };
 
             let game = Game::from(game_name.as_str());
             let agents = vec![agent_one_config, agent_two_config];
+            for agent in &agents {
+                if let Err(error) = agent.generation.validate(agent.agent, &agent.model) {
+                    eprintln!("{error}");
+                    std::process::exit(2);
+                }
+            }
             let repetitions = single_game_args.repetitions;
             let store = RunStore::new(single_game_args.db_path);
             if let Err(e) = store.initialize().await {
@@ -212,6 +252,11 @@ async fn main() {
                         temp: serve_args.agent_config.agent_one_temp,
                         seed: Some(serve_args.agent_config.agent_one_seed),
                         secret_profile: serve_args.agent_config.agent_one_secret_profile,
+                        generation: generation::GenerationSettings {
+                            reasoning: serve_args.agent_config.agent_one_reasoning,
+                            max_output_tokens: serve_args.agent_config.agent_one_max_output_tokens,
+                        },
+                        inference_host: serve_args.agent_config.agent_one_inference_host,
                         api_endpoint: serve_args.agent_config.agent_one_api_endpoint,
                         prompt_file: serve_args.agent_config.agent_one_prompt_file,
                     },
@@ -221,6 +266,11 @@ async fn main() {
                         temp: serve_args.agent_config.agent_two_temp,
                         seed: Some(serve_args.agent_config.agent_two_seed),
                         secret_profile: serve_args.agent_config.agent_two_secret_profile,
+                        generation: generation::GenerationSettings {
+                            reasoning: serve_args.agent_config.agent_two_reasoning,
+                            max_output_tokens: serve_args.agent_config.agent_two_max_output_tokens,
+                        },
+                        inference_host: serve_args.agent_config.agent_two_inference_host,
                         api_endpoint: serve_args.agent_config.agent_two_api_endpoint,
                         prompt_file: serve_args.agent_config.agent_two_prompt_file,
                     },
@@ -277,7 +327,10 @@ async fn main() {
                     println!("Secrets file encrypted and saved.");
                 }
                 SecretsCommand::List => {
-                    eprintln!("Secret keys: \n{}", secrets_manager.list().unwrap());
+                    eprintln!(
+                        "Secret keys: \n{}",
+                        secrets_manager.list().unwrap_or_default()
+                    );
                 }
             }
         }
@@ -361,6 +414,27 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn openrouter_cli_uses_its_own_default_credentials() {
+        let ClapTestCase::Serve(args) = ClapTestCase::try_parse_from([
+            "arena",
+            "serve",
+            "--agent-one-kind",
+            "openrouter",
+            "--agent-one-inference-host",
+            "groq",
+        ])
+        .unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(args.agent_config.agent_one_kind, AgentKind::OpenRouter);
+        assert_eq!(args.agent_config.agent_one_secret_profile, None);
+        assert_eq!(
+            args.agent_config.agent_one_inference_host.as_deref(),
+            Some("groq")
+        );
+    }
+
+    #[test]
     fn live_board_formatting_is_human_readable() {
         assert_eq!(
             format_live_state(&json!({"board": [["X", null], [null, "O"]]})),
@@ -395,7 +469,7 @@ struct ServeArgs {
 
 #[derive(clap::Args, Debug)]
 struct BatchArgs {
-    /// Path to a CSV file containing multiple test cases
+    /// CSV path or a filename from the benchmark games directory
     #[arg(long)]
     test_file: String,
     /// Path to the DuckDB file used for run history

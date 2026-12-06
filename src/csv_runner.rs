@@ -15,6 +15,8 @@ pub struct CsvTestCase {
     pub agent_one_temp: f32,
     pub agent_one_seed: u64,
     pub agent_one_api_endpoint: Option<String>,
+    pub agent_one_generation: crate::generation::GenerationSettings,
+    pub agent_one_inference_host: Option<String>,
     pub agent_one_secret_profile: Option<String>,
     pub agent_one_prompt_file: Option<String>,
     pub agent_two_kind: AgentKind,
@@ -23,6 +25,8 @@ pub struct CsvTestCase {
     pub agent_two_seed: u64,
     pub agent_two_secret_profile: Option<String>,
     pub agent_two_api_endpoint: Option<String>,
+    pub agent_two_generation: crate::generation::GenerationSettings,
+    pub agent_two_inference_host: Option<String>,
     pub agent_two_prompt_file: Option<String>,
     pub repetitions: u32,
     pub description: String,
@@ -41,12 +45,13 @@ impl CsvTestCase {
         let parse_agent_kind = |name: &str| -> Result<AgentKind, String> {
             let value = get_field(name)?;
             match value.to_uppercase().as_str() {
+                "OPENROUTER" => Ok(AgentKind::OpenRouter),
                 "OPENAI" => Ok(AgentKind::OpenAI),
                 "ANTHROPIC" => Ok(AgentKind::Anthropic),
                 "GEMINI" => Ok(AgentKind::Gemini),
                 "OLLAMA" => Ok(AgentKind::Ollama),
                 _ => Err(format!(
-                    "Invalid agent kind: {}. Must be OpenAI, Anthropic, Gemini, or Ollama",
+                    "Invalid agent kind: {}. Must be OpenAI, OpenRouter, Anthropic, Gemini, or Ollama",
                     value
                 )),
             }
@@ -83,13 +88,21 @@ impl CsvTestCase {
                 })
         };
 
-        Ok(CsvTestCase {
+        let case = CsvTestCase {
             game_name: get_field("game_name")?,
             agent_one_kind: parse_agent_kind("agent_one_kind")?,
             agent_one_model: get_field("agent_one_model")?,
             agent_one_temp: parse_f32("agent_one_temp").unwrap_or(0.7),
             agent_one_seed: parse_u64("agent_one_seed").unwrap_or(0),
             agent_one_secret_profile: get_optional_field("agent_one_secret_profile"),
+            agent_one_generation: crate::generation::GenerationSettings {
+                reasoning: get_optional_field("agent_one_reasoning"),
+                max_output_tokens: get_optional_field("agent_one_max_output_tokens")
+                    .map(|v| v.parse())
+                    .transpose()
+                    .map_err(|_| "Invalid agent_one_max_output_tokens")?,
+            },
+            agent_one_inference_host: get_optional_field("agent_one_inference_host"),
             agent_one_api_endpoint: get_optional_field("agent_one_api_endpoint"),
             agent_one_prompt_file: get_optional_field("agent_one_prompt_file"),
             agent_two_kind: parse_agent_kind("agent_two_kind")?,
@@ -97,11 +110,24 @@ impl CsvTestCase {
             agent_two_temp: parse_f32("agent_two_temp").unwrap_or(0.7),
             agent_two_seed: parse_u64("agent_two_seed").unwrap_or(0),
             agent_two_secret_profile: get_optional_field("agent_two_secret_profile"),
+            agent_two_generation: crate::generation::GenerationSettings {
+                reasoning: get_optional_field("agent_two_reasoning"),
+                max_output_tokens: get_optional_field("agent_two_max_output_tokens")
+                    .map(|v| v.parse())
+                    .transpose()
+                    .map_err(|_| "Invalid agent_two_max_output_tokens")?,
+            },
+            agent_two_inference_host: get_optional_field("agent_two_inference_host"),
             agent_two_api_endpoint: get_optional_field("agent_two_api_endpoint"),
             agent_two_prompt_file: get_optional_field("agent_two_prompt_file"),
             repetitions: parse_u32("repetitions").unwrap_or(1),
             description: get_field("description").unwrap_or_else(|_| "".to_string()),
-        })
+        };
+        case.agent_one_generation
+            .validate(case.agent_one_kind, &case.agent_one_model)?;
+        case.agent_two_generation
+            .validate(case.agent_two_kind, &case.agent_two_model)?;
+        Ok(case)
     }
 
     pub fn to_agent_configs(&self) -> Vec<AIAgentConfig> {
@@ -112,6 +138,8 @@ impl CsvTestCase {
                 seed: Some(self.agent_one_seed),
                 agent: self.agent_one_kind,
                 secret_profile: self.agent_one_secret_profile.clone(),
+                generation: self.agent_one_generation.clone(),
+                inference_host: self.agent_one_inference_host.clone(),
                 api_endpoint: self.agent_one_api_endpoint.clone(),
                 prompt_file: self.agent_one_prompt_file.clone(),
             },
@@ -121,6 +149,8 @@ impl CsvTestCase {
                 seed: Some(self.agent_two_seed),
                 agent: self.agent_two_kind,
                 secret_profile: self.agent_two_secret_profile.clone(),
+                generation: self.agent_two_generation.clone(),
+                inference_host: self.agent_two_inference_host.clone(),
                 api_endpoint: self.agent_two_api_endpoint.clone(),
                 prompt_file: self.agent_two_prompt_file.clone(),
             },
@@ -158,7 +188,14 @@ pub async fn run_csv_batch<P: AsRef<Path>>(
     verbose: bool,
     db_path: P,
 ) -> Result<(), String> {
-    let test_cases = read_csv_file(csv_path)?;
+    let path = Path::new(csv_path);
+    let path =
+        if path.parent() == Some(Path::new("")) && !path.try_exists().map_err(|e| e.to_string())? {
+            crate::inputs::path("games").join(path)
+        } else {
+            path.to_owned()
+        };
+    let test_cases = read_csv_file(&path)?;
     let store = RunStore::new(db_path.as_ref().to_path_buf());
     store.initialize().await?;
 
@@ -432,6 +469,8 @@ mod tests {
             agent_one_temp: 0.7,
             agent_one_seed: 42,
             agent_one_secret_profile: Some("profile1".to_string()),
+            agent_one_generation: Default::default(),
+            agent_one_inference_host: None,
             agent_one_api_endpoint: Some("https://something.com".to_string()),
             agent_one_prompt_file: None,
 
@@ -440,6 +479,8 @@ mod tests {
             agent_two_temp: 0.8,
             agent_two_seed: 43,
             agent_two_secret_profile: None,
+            agent_two_generation: Default::default(),
+            agent_two_inference_host: None,
             agent_two_api_endpoint: None,
             agent_two_prompt_file: None,
             repetitions: 1,

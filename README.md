@@ -1,15 +1,17 @@
 # ai_arena
 A place for AI's to test their metal against each other in 'the arena'
 
-## Fetch benchmark inputs
+## Benchmark inputs and the private submodule
 
-The `benchmarks/` submodule pins the separate [private input repository](https://github.com/null-channel/ai_arena_benchmarks). From a checkout with access to that repository, run:
+Arena runs out of the box on the small public inputs in [examples/](examples/). The test suite uses the same files, so `cargo test` needs nothing else.
+
+The real benchmark inputs are kept in a separate [private repository](https://github.com/null-channel/ai_arena_benchmarks), pinned here as the `test_data/` submodule. A plain `git clone` leaves `test_data/` empty and Arena falls back to the examples. With access to the private repository, fetch it with:
 
 ```bash
-git submodule update --init --recursive
+git submodule update --init
 ```
 
-For a new checkout, use `git clone --recurse-submodules`. After editing inputs, commit and push inside `benchmarks/`, then commit the updated `benchmarks` pointer in Arena.
+After editing private inputs, commit and push inside `test_data/`, then commit the updated `test_data` pointer in Arena.
 
 ## Concept
 An arena where different AI agents can compete against each other in various games or challenges.
@@ -25,7 +27,7 @@ An arena where different AI agents can compete against each other in various gam
 
 ## Features
 - Modular design to easily add new games and AI agents. The initial engine supports turn-based games.
-- Support for OpenAI, Anthropic, Gemini, and Ollama (API and self-hosted).
+- Support for OpenAI, OpenRouter, Anthropic, Gemini, and Ollama (API and self-hosted).
 - **CLI** subcommands: `run`, `batch`, `serve`, `secrets`
 - **HTMX web UI**: served directly by the Rust server at `/` with no npm build step
 - CSV batch runner with per-row agent configuration
@@ -44,13 +46,28 @@ ai_arena serve --help    # HTTP + WebSocket server
 ai_arena secrets --help  # manage ~/.config/ai_arena/secrets.toml
 ```
 
+### Benchmark inputs
+
+All six tools read from one input root. Arena uses `test_data/` when the private submodule is checked out and [examples/](examples/) otherwise, looking in the working directory first and then in the checkout. The server prints the root it chose at startup. Set `ARENA_INPUTS_DIR` to use your own root with the same layout. An explicit per-tool setting takes precedence.
+
+| Tool | Input under the root | Per-tool setting |
+| --- | --- | --- |
+| Game batches | [games/](examples/games/) — CSV schedules | `batch --test-file` accepts an explicit path or a filename under `games/`. A file in the working directory takes precedence. |
+| SpeedBench | [speedbench/v1.json](examples/speedbench/v1.json) — grouped task array | `ARENA_SPEEDBENCH_TASKS` (file) |
+| CodeBench | [codebench/](examples/codebench/) — `task.txt` and `checks.json` | `ARENA_CODEBENCH_TASKS` (directory) |
+| KubeBench | [kubebench/tasks/](examples/kubebench/tasks) — one JSON file per task | `ARENA_KUBEBENCH_TASKS` (directory) |
+| Tool Calling | [toolbench/](examples/toolbench) — `tools/` and `test_cases/` | `ARENA_TOOLBENCH_DATA` (directory) |
+| Turing Test | [turing/](examples/turing) — sample metadata and media by category | `ARENA_TURING_CONTENT` (directory) |
+
+The links above go to the public examples, which show each format. The private repository uses the same layout.
+
 ### Running a Single Game
 
 ```bash
 ai_arena run \
   --game-name TicTacToe \
   --agent-one-kind OpenAI \
-  --agent-one-model gpt-4o-mini \
+  --agent-one-model gpt-5.4 \
   --agent-one-temp 0.7 \
   --agent-one-seed 42 \
   --agent-two-kind Ollama \
@@ -61,18 +78,26 @@ ai_arena run \
   --db-path ai_arena.duckdb
 ```
 
+### Player reasoning
+
+Choose **Reasoning** beside the model in a game or under **Admin → Agents** to save a player preset. The choices depend on the provider and model. **Provider default** leaves the reasoning parameter unset. Under **Advanced settings**, **Max output tokens** caps each move, including thinking tokens when the provider counts them as output.
+
+For example, pass `--agent-one-reasoning high --agent-one-max-output-tokens 4096` when running GPT-5.4. The same flags accept `agent-two` for the other seat. JSON agent configurations and saved TOML presets use `reasoning` and `max_output_tokens`. Both fields are optional.
+
+For Claude Haiku 4.5, Arena translates low, medium, and high into thinking budgets of 1,024, 4,096, and 8,192 tokens. An explicit output cap must leave room for the reply. On Claude, selecting adaptive reasoning gives each move an 8,192-token default cap. With a manual thinking budget, the default cap leaves another 1,024 tokens for the reply.
+
 ### Running Batch Games (CSV)
 
 ```bash
-ai_arena batch --test-file examples/test_batch.csv --db-path ai_arena.duckdb
+ai_arena batch --test-file test_batch.csv --db-path ai_arena.duckdb
 ```
 
-Agent kinds in CSV: `OpenAI`, `Anthropic`, `Gemini`, `Ollama`.
+Agent kinds in CSV: `OpenAI`, `OpenRouter`, `Anthropic`, `Gemini`, `Ollama`.
 
-For a larger local run, `examples/demo_bulk_run.csv` schedules 195 matches across every game. It uses `llama3` through Ollama at `http://localhost:11434`, so start Ollama and make that model available first. The batch runner records every match in DuckDB and executes CSV rows sequentially.
+For a larger local run, `examples/games/demo_bulk_run.csv` schedules 195 matches across every game. It uses `llama3` through Ollama at `http://localhost:11434`, so start Ollama and make that model available first. The batch runner records every match in DuckDB and executes CSV rows sequentially.
 
 ```bash
-ai_arena batch --test-file examples/demo_bulk_run.csv --db-path bulk-demo.duckdb
+ai_arena batch --test-file demo_bulk_run.csv --db-path bulk-demo.duckdb
 ```
 
 Reduce the `repetitions` values in that file for a quick smoke test, or replace the two agent columns with any supported provider configuration.
@@ -135,9 +160,46 @@ Open `http://127.0.0.1:3000/` to choose Single, Multi, or Matrix. All three mode
 
 ### Practice and recorded runs
 
-The **Save results** checkbox in the navigation menu starts unchecked on every server launch. Leave it unchecked for **Practice** (green), or check it for **Recorded** (red). The setting is shared across browser tabs. Each game, batch, Tool Calling benchmark, KubeBench run, and Turing Test round keeps the setting it started with.
+The **Save results** checkbox in the navigation menu starts unchecked on every server launch. Leave it unchecked for **Practice** (green), or check it for **Recorded** (red). The setting is shared across browser tabs. Each game, batch, SpeedBench run, Tool Calling benchmark, KubeBench run, and Turing Test round keeps the setting it started with.
 
 Practice games and benchmark reports stay in memory. Practice rounds reveal their votes on screen. Only saved runs contribute to saved history, game rankings, and viewer standings. Tool Calling uses the runner’s `--no-save` option for practice runs. Select **Offline mock** separately when you want to avoid model calls.
+
+### SpeedBench
+
+Run `cargo run -- serve` and open **SpeedBench** at `/speedbench`. Choose one to eight OpenAI, OpenRouter, Anthropic, Gemini, or Ollama agents, select tasks, and set one to ten rounds. Each agent receives the same prompts in the same order, with one request in flight per agent. Up to eight SpeedBench requests run concurrently across the server. A slow or failing agent can finish independently of the others.
+
+SpeedBench reads [the task file](examples/speedbench/v1.json) when the setup page opens and again when a run starts. The default path under the input root is `speedbench/v1.json`. Set `ARENA_SPEEDBENCH_TASKS` to use a different file. Refresh the page after editing. Each run keeps its own snapshot of the selected tasks and answer keys.
+
+Add one object per task to the JSON array. Give it a unique `id` and list any group names in `group`:
+
+```json
+{"id":"count-errors","group":["lite","logs"],"title":"Count errors","prompt":"How many ERROR entries are in [INFO, ERROR, ERROR]? Return an integer.","expected":2}
+```
+
+Groups appear automatically. When present, `lite` is selected by default. Select any combination of groups and individual tasks, or choose **All tasks**. Overlapping tasks run once per round in file order. Tasks without a `group` field are available under **Individual tasks** and **All tasks**.
+
+Each prompt asks for a JSON object with one `answer` field. Accuracy is the fraction of completed attempts whose JSON value matches the answer key. Incorrect or malformed replies, request errors, and 90-second timeouts each count as a miss. Median response time measures the full round trip for returned replies and excludes time waiting for an available slot.
+
+Estimated USD equals `(input tokens × input rate + output tokens × output rate) / 1,000,000`. Blank rates use the dated standard text price shown in the console for recognized provider/model pairs. Enter both rates for custom pricing or enter zero for free inference. Estimates use provider-reported usage, include reasoning tokens reported as output, and apply a single input rate to cached and uncached tokens. Hardware costs, cache-specific discounts, and account credits can change actual spend. SpeedBench uses OpenRouter’s reported inference charge when available and falls back to the configured token rates. A request with neither a reported charge nor enough data for an estimate leaves the total unavailable. The short-context price snapshot was updated December 5, 2026. [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing).
+
+Results update as each attempt finishes. Open a task to inspect its prompt, expected answer, reply, elapsed time, token counts, and cost. **Save results** records progress under the local data directory at `ai-arena/speedbench/`, configurable with `ARENA_SPEEDBENCH_RESULTS`. Recorded runs survive restart, including completed attempts from interrupted runs. Practice runs last for the server session. Both modes call the selected models.
+
+### CodeBench
+
+Open **CodeBench** at `/codebench` to have an Arena agent generate a medium-sized Python inventory ledger and its unit tests. Every model receives the same versioned task covering reservations, shipping, transfers, snapshots, validation, and atomic batches.
+
+Arena reads the ledger prompt and acceptance checks at launch. Edits to either input take effect on the next run. Build the local grader image once from the Arena checkout, then start the server:
+
+```bash
+docker build -t ai-arena-codebench:v1 docker/codebench
+cargo run -- serve
+```
+
+Choose an agent and select **Generate and score**. The run page shows both source files, physical and nonblank/noncomment line counts, function and class counts, Ruff lint findings, and unit test results. Coverage shows how many executable lines in `ledger.py` the model's own tests exercised, with the missing line numbers. The automated correctness score is the number of acceptance checks passed. Code size and coverage are descriptive metrics.
+
+Under **Your review**, write your notes and optionally give the code a quality rating from 1 to 5. You can return to the run and edit the review. Enable **Save results** before launching to persist the source, automated score, and timestamped review together in the run's JSON report. Recorded runs appear in CodeBench history after a restart. Practice runs and reviews last for the server session. Reports default to the local data directory under `ai-arena/codebench/`; set `ARENA_CODEBENCH_RESULTS` to choose another directory.
+
+The Arena server needs access to Docker and the built image. Each grading stage gets a fresh, time-limited container with a read-only root filesystem, no host mounts or network, and a small writable temporary directory. The image contains Python, Ruff, and coverage.py. Generated programs use the standard library.
 
 ### KubeBench
 
@@ -149,13 +211,13 @@ Open **KubeBench** at `/kubebench`, choose an agent, and select a task or the fu
 
 #### Private task catalog
 
-Keep private tasks in `../kubebench-tasks/`, a sibling of the Arena checkout. To use another directory, set `ARENA_KUBEBENCH_TASKS` before starting the server. The picker reloads the catalog when opened, and each run takes a snapshot of its selected definitions at launch. To try the public example on its own, run this from the checkout:
+Edit private tasks in `test_data/kubebench/tasks/` and commit them inside the submodule. To use another directory, set `ARENA_KUBEBENCH_TASKS` before starting the server. The picker reloads the catalog when opened, and each run takes a snapshot of its selected definitions at launch. To try the public example on its own, run this from the checkout:
 
 ```bash
-ARENA_KUBEBENCH_TASKS="$PWD/examples/kubebench" cargo run -- serve
+ARENA_KUBEBENCH_TASKS="$PWD/examples/kubebench/tasks" cargo run -- serve
 ```
 
-Each task is one JSON file. Its filename without the extension is the task ID. Use letters, digits, hyphens or underscores. The ID `all` selects the full catalog. Start with [the public example](examples/kubebench/example-quota.json).
+Each task is one JSON file. Its filename without the extension is the task ID. Use letters, digits, hyphens or underscores. The ID `all` selects the full catalog. Start with [the public example](examples/kubebench/tasks/example-quota.json).
 
 | Field | Meaning |
 | --- | --- |
@@ -170,7 +232,7 @@ Practice reports stay in memory. With **Save results** checked, reports go to th
 
 ### Tool Calling
 
-Open **Tool Calling** at `/toolbench`. Use **Add model** to build a comparison. Choose **Custom model** to add a model once or save it to the picker for future runs. **Edit model IDs** accepts a pasted list of `provider:model` names. Select **Offline mock** to exercise the runner without provider calls. An empty family filter selects the whole dataset. Under **Key profiles**, choose a named Toolbench key for the run or select a different key for each provider. Adding a model selects the first key whose name starts with its provider, ignoring case. You can override that choice or select **Use run default**. Unattended runs require credentials that toolbench can read without prompting.
+Open **Tool Calling** at `/toolbench`. Choose a provider and then a model to add it to a comparison. Choose **Custom model** to add a model once or save it to the picker for future runs. **Edit model IDs** accepts a pasted list of `provider:model` names. Select **Offline mock** to exercise the runner without provider calls. An empty family filter selects the whole dataset. Under **Key profiles**, choose a named Toolbench key for the run or select a different key for each provider. Adding a model selects the first key whose name starts with its provider, ignoring case. You can override that choice or select **Use run default**. Unattended runs require credentials that toolbench can read without prompting.
 
 Each launch runs the sibling `toolbench run` with uploads disabled. Open a run to see progress, per-model accuracy and failure counts, and the expected and selected tools for each case. Benchmark history survives server restarts.
 
@@ -178,7 +240,7 @@ Each launch runs the sibling `toolbench run` with uploads disabled. Open a run t
 | --- | --- |
 | `ARENA_TOOLBENCH_MODELS` | User config directory under `ai_arena/toolbench-models.toml` (on Linux, `~/.config/ai_arena/toolbench-models.toml` by default) |
 | `ARENA_TOOLBENCH_BIN` | Sibling `../tool_call_tests/target/{release,debug}/toolbench`, then `toolbench` on PATH |
-| `ARENA_TOOLBENCH_DATA` | Sibling `../tool-call-test-data`, containing `tools/` and `test_cases/` |
+| `ARENA_TOOLBENCH_DATA` | `toolbench/` under the input root, containing `tools/` and `test_cases/` |
 | `ARENA_TOOLBENCH_RESULTS` | User-local data directory under `ai-arena/toolbench/` (on Linux, `~/.local/share/ai-arena/toolbench/` by default) |
 
 The picker starts with Arena presets. **Save & add** writes the full list to the local TOML file. You can also edit its `models` array directly. Presets are model IDs for the runner’s providers. Availability depends on provider access or which Ollama models are installed.
@@ -198,7 +260,7 @@ Choose a sample and set review and voting times. Put **Audience screen** (`/turi
 | Server environment variable | Default |
 | --- | --- |
 | `ARENA_TWITCH_URL` | `http://127.0.0.1:8787` (used until a service URL is saved in Arena) |
-| `ARENA_TURING_CONTENT` | The sibling summer event library, `../../2026/summer/events/turing-test/content` relative to the Arena checkout |
+| `ARENA_TURING_CONTENT` | `turing/` under the input root, linked to the summer event content library in the checkout |
 | `ARENA_TURING_RESULTS` | The local user data directory under `ai-arena/turing/`, one JSON file per scored round |
 
 To add a sample, create a folder under `text/`, `art_visual/`, `voice/`, or `music/` in the content library. Put the media and a `metadata.json` in that folder. For example:
@@ -245,6 +307,16 @@ The web UI keeps active sessions in memory for live polling, then reads complete
 
 ### Secrets
 
+Open **Admin → Agents** to save a named provider, model, and settings. Choose a saved agent in Games, SpeedBench, CodeBench, or KubeBench. Each slot takes a copy, so you can adjust the settings for one run. Arena stores the presets in `~/.config/ai_arena/agents.toml` on Linux. Set `ARENA_AGENTS` to use another path.
+
+The agent model dropdowns and Tool Calling share a TOML catalog. To customize the choices, copy [the bundled catalog](src/server/toolbench/models.toml) to `~/.config/ai_arena/toolbench-models.toml` or set `ARENA_TOOLBENCH_MODELS` to your file. Add or remove entries such as `"openai:gpt-5.4"` in its `models` array and reload the page.
+
+A provider missing from an older catalog gets its bundled choices. The bundled OpenRouter shortlist includes Qwen4 35B-A3B, Kimi K3.1 Pro, DeepSeek V4 Pro 0813, Gemma 4 31B Instruct, and Amazon Ergo 1.0. Both pickers read that list locally.
+
+For OpenRouter, store your key as `openrouter.default.api_key` in **Admin → Secrets** or set `OPENROUTER_API_KEY` on the Arena server. In **Admin → New agent**, choose **OpenRouter** and a model. Leave **Inference host** blank for automatic routing or enter a provider slug such as `groq` for a model that host serves. A pinned request fails if its host is unavailable. SpeedBench records the serving provider and reported charge in the task details. [OpenRouter routing](https://openrouter.ai/docs/guides/routing/provider-selection) · [Usage accounting](https://openrouter.ai/docs/cookbook/administration/usage-accounting)
+
+Open **Admin → Secrets** to add, rename, or delete stored Arena secrets. Changes appear in the game and KubeBench dropdowns immediately. The page shows key names only. For remote administration, configure Arena’s bearer token. Tool Calling uses Toolbench’s separate named keys.
+
 Profiles live in `~/.config/ai_arena/secrets.toml` (see `plans/secret-configuration-separation.md`).
 
 ```bash
@@ -260,11 +332,14 @@ Use `--agent-one-secret-profile` / `--agent-two-secret-profile` on `run`, or `se
 | Column | Required | Description |
 |--------|----------|-------------|
 | `game_name` | Yes | `TicTacToe`, `RockPaperScissors`, `ConnectFour`, `Chess`, `Checkers`, `Battleship` |
-| `agent_one_kind` | Yes | `OpenAI`, `Anthropic`, `Gemini`, `Ollama` |
+| `agent_one_kind` | Yes | `OpenAI`, `OpenRouter`, `Anthropic`, `Gemini`, `Ollama` |
 | `agent_one_model` | Yes | Model name |
+| `agent_one_reasoning` | No | Model-specific effort or thinking switch |
+| `agent_one_max_output_tokens` | No | Positive per-move output limit |
 | `agent_one_temp` | No | Default 0.7 |
 | `agent_one_seed` | No | Default 0 |
 | `agent_one_secret_profile` | No | Profile from secrets file |
+| `agent_one_inference_host` | No | OpenRouter provider slug for pinned routing |
 | `agent_one_api_endpoint` | No | Ollama base URL |
 | `agent_two_*` | Yes/No | Same as agent one |
 | `repetitions` | No | Default 1 |
@@ -274,7 +349,7 @@ Example:
 
 ```csv
 game_name,agent_one_kind,agent_one_model,agent_one_temp,agent_one_seed,agent_two_kind,agent_two_model,agent_two_temp,agent_two_seed,repetitions,description
-TicTacToe,OpenAI,gpt-4o-mini,0.7,42,Gemini,gemini-2.0-flash,0.7,43,1,OpenAI vs Gemini
+TicTacToe,OpenAI,gpt-5.4,0.7,42,Gemini,gemini-2.0-flash,0.7,43,1,OpenAI vs Gemini
 ```
 
 ### Output Format

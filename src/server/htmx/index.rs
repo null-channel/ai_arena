@@ -4,7 +4,7 @@ use crate::server::state::ArenaMode;
 
 pub(in crate::server) fn render_index_page(
     arena_mode: ArenaMode,
-    profiles: &[String],
+    choices: &crate::server::agent_library::AgentChoices,
     defaults: &FormDefaults,
     activity: &str,
     mode: RunMode,
@@ -58,7 +58,7 @@ pub(in crate::server) fn render_index_page(
                 </aside>
             </div>
         </main>"#,
-        form = render_form(profiles, defaults, mode, None, None),
+        form = render_form(choices, defaults, mode, None, None),
     );
     layout(arena_mode, "Console", "/", &content)
 }

@@ -67,23 +67,31 @@ pub struct StartGameForm {
     agent_one_kind: String,
     agent_one_model: String,
     agent_one_temp: Option<f32>,
-    #[serde(default, deserialize_with = "optional_seed")]
+    #[serde(default, deserialize_with = "super::optional_number")]
     agent_one_seed: Option<u64>,
     #[serde(default)]
     agent_one_secret_profile: Option<String>,
     #[serde(default)]
     agent_one_api_endpoint: Option<String>,
+    agent_one_reasoning: Option<String>,
+    #[serde(default, deserialize_with = "super::optional_number")]
+    agent_one_max_output_tokens: Option<std::num::NonZeroU32>,
+    agent_one_inference_host: Option<String>,
     #[serde(default)]
     agent_one_prompt_file: Option<String>,
     agent_two_kind: String,
     agent_two_model: String,
     agent_two_temp: Option<f32>,
-    #[serde(default, deserialize_with = "optional_seed")]
+    #[serde(default, deserialize_with = "super::optional_number")]
     agent_two_seed: Option<u64>,
     #[serde(default)]
     agent_two_secret_profile: Option<String>,
     #[serde(default)]
     agent_two_api_endpoint: Option<String>,
+    agent_two_reasoning: Option<String>,
+    #[serde(default, deserialize_with = "super::optional_number")]
+    agent_two_max_output_tokens: Option<std::num::NonZeroU32>,
+    agent_two_inference_host: Option<String>,
     #[serde(default)]
     agent_two_prompt_file: Option<String>,
 }
@@ -112,6 +120,11 @@ impl StartGameForm {
                 temp: self.agent_one_temp.unwrap_or(0.7),
                 seed: self.agent_one_seed,
                 secret_profile: clean_optional(self.agent_one_secret_profile.clone()),
+                generation: crate::generation::GenerationSettings {
+                    reasoning: clean_optional(self.agent_one_reasoning.clone()),
+                    max_output_tokens: self.agent_one_max_output_tokens,
+                },
+                inference_host: clean_optional(self.agent_one_inference_host.clone()),
                 api_endpoint: clean_optional(self.agent_one_api_endpoint.clone()),
                 prompt_file: clean_optional(self.agent_one_prompt_file.clone()),
             },
@@ -121,19 +134,15 @@ impl StartGameForm {
                 temp: self.agent_two_temp.unwrap_or(0.7),
                 seed: self.agent_two_seed,
                 secret_profile: clean_optional(self.agent_two_secret_profile.clone()),
+                generation: crate::generation::GenerationSettings {
+                    reasoning: clean_optional(self.agent_two_reasoning.clone()),
+                    max_output_tokens: self.agent_two_max_output_tokens,
+                },
+                inference_host: clean_optional(self.agent_two_inference_host.clone()),
                 api_endpoint: clean_optional(self.agent_two_api_endpoint.clone()),
                 prompt_file: clean_optional(self.agent_two_prompt_file.clone()),
             },
         }
-    }
-}
-
-fn optional_seed<'de, D: serde::Deserializer<'de>>(field: D) -> Result<Option<u64>, D::Error> {
-    let value = String::deserialize(field)?;
-    if value.is_empty() {
-        Ok(None)
-    } else {
-        value.parse().map(Some).map_err(serde::de::Error::custom)
     }
 }
 
@@ -149,11 +158,9 @@ fn clean_optional(value: Option<String>) -> Option<String> {
 }
 
 async fn start_form_fragment(State(state): State<AppState>) -> Html<String> {
-    let secrets = state.secrets.lock().await;
-    let profiles = secrets.key_names();
-    drop(secrets);
+    let choices = state.agent_choices().await;
     let defaults = state.form_defaults.lock().await.clone();
-    Html(htmx::render_start_form(&profiles, &defaults, None))
+    Html(htmx::render_start_form(&choices, &defaults, None))
 }
 
 async fn games_fragment(State(state): State<AppState>) -> Html<String> {
@@ -212,11 +219,11 @@ async fn start_game_from_form(
         },
         Err(message) => message,
     };
-    let profiles = state.secrets.lock().await.key_names();
+    let choices = state.agent_choices().await;
     (
         StatusCode::BAD_REQUEST,
         Html(htmx::render_start_form(
-            &profiles,
+            &choices,
             &submitted_defaults,
             Some(&message),
         )),
@@ -442,6 +449,8 @@ mod tests {
                 temp: 0.7,
                 seed: None,
                 secret_profile: None,
+                generation: Default::default(),
+                inference_host: None,
                 api_endpoint: None,
                 prompt_file: None,
             },
@@ -451,6 +460,8 @@ mod tests {
                 temp: 0.7,
                 seed: None,
                 secret_profile: None,
+                generation: Default::default(),
+                inference_host: None,
                 api_endpoint: None,
                 prompt_file: None,
             },

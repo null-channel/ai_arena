@@ -1,11 +1,8 @@
-use llm_connector::{
-    LlmClient,
-    types::{ChatRequest, Message, Role},
-};
+use crate::generation::GenerationSettings;
 use serde_json::Value;
 
 use crate::{
-    agent::{AgentError, AgentResult, MoveRequest, MoveResponse},
+    agent::{AgentError, AgentResult, Completion, MoveRequest, MoveResponse, TokenUsage},
     agents::prompt,
 };
 
@@ -14,8 +11,9 @@ pub struct OllamaAgent {
     model: String,
     base_url: String,
     temperature: f32,
-    client: LlmClient,
+    http: reqwest::Client,
     custom_prompt: Option<String>,
+    generation: GenerationSettings,
 }
 
 impl OllamaAgent {
@@ -29,55 +27,104 @@ impl OllamaAgent {
         base_url: impl Into<String>,
         temperature: f32,
         custom_prompt: Option<String>,
+        generation: GenerationSettings,
     ) -> Result<Self, AgentError> {
         let base_url = base_url.into();
-        println!("base_url: {}", base_url);
-        let client = LlmClient::ollama_with_base_url(&base_url)
-            .map_err(|e| AgentError::Internal(format!("failed to create Ollama client: {}", e)))?;
-
+        let http = reqwest::Client::builder()
+            .build()
+            .map_err(|e| AgentError::Internal(format!("failed to create Ollama client: {e}")))?;
         Ok(Self {
             name: name.into(),
             model: model.into(),
             base_url,
             temperature,
-            client,
+
+            http,
             custom_prompt,
+            generation,
+        })
+    }
+
+    /// Request schema-constrained JSON for larger submissions. The game chat
+    /// adapter only exposes sampling options and uses a 30-second HTTP timeout.
+    pub async fn generate_structured(&self, request: &MoveRequest) -> AgentResult<MoveResponse> {
+        self.chat(request, true, serde_json::json!({"temperature":self.temperature, "num_predict":8192, "num_ctx":12288}))
+            .await?
+            .into_move()
+    }
+
+    pub async fn completion(&self, request: &MoveRequest) -> AgentResult<Completion> {
+        self.chat(
+            request,
+            true,
+            serde_json::json!({"temperature":self.temperature}),
+        )
+        .await
+    }
+
+    async fn chat(
+        &self,
+        request: &MoveRequest,
+        structured: bool,
+        mut options: Value,
+    ) -> AgentResult<Completion> {
+        let messages = [
+            serde_json::json!({"role": "system", "content": prompt::system_prompt(request, self.custom_prompt.as_deref())}),
+            serde_json::json!({"role": "user", "content": prompt::user_prompt(request)}),
+        ];
+        if let Some(limit) = self.generation.max_output_tokens {
+            options["num_predict"] = serde_json::json!(limit);
+        }
+        let mut body = serde_json::json!({
+            "model": self.model, "messages": messages, "stream": false, "options": options
+        });
+        if let Some(level) = self.generation.reasoning.as_deref() {
+            body["think"] = match level {
+                "on" => Value::Bool(true),
+                "off" => Value::Bool(false),
+                effort => Value::String(effort.into()),
+            };
+        }
+        let mut call = self
+            .http
+            .post(format!("{}/api/chat", self.base_url.trim_end_matches('/')));
+        if structured {
+            body["format"] = request.expected_move_schema.clone();
+        } else {
+            call = call.timeout(std::time::Duration::from_secs(30));
+        }
+        let response = call
+            .json(&body)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| AgentError::Internal(e.to_string()))?;
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|e| AgentError::InvalidResponse(e.to_string()))?;
+        let usage = body["prompt_eval_count"]
+            .as_u64()
+            .zip(body["eval_count"].as_u64())
+            .map(|(input, output)| TokenUsage { input, output });
+        Ok(Completion {
+            content: body["message"]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            usage,
+            ..Completion::default()
         })
     }
 
     pub async fn execute_turn(&self, request: &MoveRequest) -> AgentResult<MoveResponse> {
-        let system = prompt::system_prompt(request, self.custom_prompt.as_deref());
-        let user = prompt::user_prompt(request);
-        let messages = vec![
-            Message::text(Role::System, system),
-            Message::text(Role::User, &user),
-        ];
-
-        let chat_request = ChatRequest {
-            model: self.model.clone(),
-            messages,
-            temperature: Some(self.temperature),
-            ..Default::default()
-        };
-
-        let response = self
-            .client
-            .chat(&chat_request)
-            .await
-            .map_err(|e| AgentError::Internal(format!("ollama chat request failed: {}", e)))?;
-
-        // Extract content from response - llm-connector returns content as a String
-        let content = response.content;
-
-        // Parse the JSON response
-        let chosen_move: Value = serde_json::from_str(&content).map_err(|e| {
-            AgentError::InvalidResponse(format!("failed to parse JSON response: {}", e))
-        })?;
-
-        Ok(MoveResponse {
-            chosen_move,
-            diagnostics: None,
-        })
+        self.chat(
+            request,
+            false,
+            serde_json::json!({"temperature":self.temperature}),
+        )
+        .await?
+        .into_move()
     }
 }
 
@@ -89,7 +136,14 @@ mod tests {
     fn test_ollama_agent_creation() {
         // Test that we can create an OllamaAgent with valid parameters
         // Note: This will fail if Ollama server is not running, but tests the API
-        let result = OllamaAgent::new("test_agent", "llama3", "http://localhost:11434", 0.7, None);
+        let result = OllamaAgent::new(
+            "test_agent",
+            "llama3",
+            "http://localhost:11434",
+            0.7,
+            None,
+            Default::default(),
+        );
 
         // If Ollama is running, this should succeed
         // If not, we at least verify the API is correct
@@ -111,9 +165,14 @@ mod tests {
     #[test]
     fn test_ollama_agent_name() {
         // Test name method (doesn't require Ollama to be running)
-        if let Ok(agent) =
-            OllamaAgent::new("test_name", "llama3", "http://localhost:11434", 0.7, None)
-        {
+        if let Ok(agent) = OllamaAgent::new(
+            "test_name",
+            "llama3",
+            "http://localhost:11434",
+            0.7,
+            None,
+            Default::default(),
+        ) {
             assert_eq!(agent.name(), "test_name");
         }
     }

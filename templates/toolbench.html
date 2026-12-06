@@ -8,17 +8,17 @@
                 {% if !catalog_error.is_empty() %}<p class="notice failure" role="alert">{{ catalog_error }}</p>{% endif %}
                 <div data-model-picker hidden>
                     <ul class="model-chips" aria-label="Selected models"></ul>
-                    <select data-add-model aria-label="Add model">
+                    <div class="form-grid">
+                    <label>Provider<select data-bench-provider>{% for provider in providers %}<option value="{{ provider }}"{% if *provider == "openai" %} selected{% endif %}>{{ provider }}</option>{% endfor %}</select></label>
+                    <label>Model<select data-add-model aria-label="Add model">
                         <option value="">Add model…</option>
                         <optgroup label="Saved models">{% for preset in presets %}<option value="{{ preset }}">{{ preset }}</option>{% endfor %}</optgroup>
                         <option value="custom">Custom model…</option>
-                    </select>
+                    </select></label>
+                    </div>
                     <fieldset class="custom-model" hidden>
                         <legend>Custom model</legend>
-                        <div class="form-grid">
-                            <label>Provider <select data-custom-provider>{% for provider in providers %}<option>{{ provider }}</option>{% endfor %}</select></label>
-                            <label>Model ID <input data-custom-id placeholder="Model ID" autocomplete="off"></label>
-                        </div>
+                        <label>Model ID <input data-custom-id placeholder="Model ID" autocomplete="off"></label>
                         <div class="actions">
                             <button type="button" class="roster-action" data-add-custom>Add once</button>
                             <button type="button" class="roster-action" data-save-model>Save &amp; add</button>
@@ -27,7 +27,7 @@
                     </fieldset>
                 </div>
                 <details data-model-editor open><summary>Edit model IDs</summary>
-                    <label>One per line <textarea name="models" rows="3" placeholder="openai:gpt-4.1&#10;ollama:qwen3">{{ settings.models }}</textarea></label>
+                    <label>One per line <textarea name="models" rows="3" placeholder="openai:gpt-5.4-nano&#10;ollama:qwen3">{{ settings.models }}</textarea></label>
                 </details>
             </fieldset>
             <label>Families (comma-separated) <input name="subset" placeholder="All families" value="{{ settings.subset }}"></label>

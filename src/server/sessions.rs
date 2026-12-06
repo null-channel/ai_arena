@@ -156,6 +156,12 @@ pub(super) async fn create_game_session(
 ) -> Result<String, AppError> {
     let game = Game::new(&game_type)
         .ok_or_else(|| AppError::BadRequest("Invalid game type".to_string()))?;
+    for agent in &agents {
+        agent
+            .generation
+            .validate(agent.agent, &agent.model)
+            .map_err(AppError::BadRequest)?;
+    }
     let mode = state.mode();
     let game_id = state
         .result_store(mode)

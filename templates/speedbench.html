@@ -1,0 +1,47 @@
+{% macro entry(card, prefix) %}
+<div data-roster-entry>
+    {{ card|safe }}
+    <fieldset><legend>USD per million tokens</legend>
+        <label>Input rate<input type="number" min="0" max="1000000" step="any" name="{{ prefix }}_input_rate" placeholder="Optional"></label>
+        <label>Output rate<input type="number" min="0" max="1000000" step="any" name="{{ prefix }}_output_rate" placeholder="Optional"></label>
+    </fieldset>
+</div>
+{% endmacro %}
+<main class="grid" hx-history="false">
+    <section class="panel setup stack">
+        <h1>SpeedBench</h1>
+        <form class="bench-form" method="post" action="/speedbench" hx-post="/speedbench" hx-target="#matrix-feedback" hx-disabled-elt="find button[type=submit]" data-max-agents="{{ max_agents }}">
+            <fieldset><legend>Agents</legend>
+                <div class="form-grid" id="agent-list">{% call entry(first, "slot1") %}{% endcall %}{% call entry(second, "slot2") %}{% endcall %}</div>
+                <template>{% call entry(blank, "newslot") %}{% endcall %}</template>
+                <button type="button" class="roster-action" data-add-agent>+ Add agent</button>
+                <details><summary>Default token prices</summary>
+                    <p>Standard short-context USD per million tokens · Dec 5, 2026</p>
+                    <div class="table-scroll"><table><thead><tr><th>Model</th><th>Input</th><th>Output</th></tr></thead>
+                    <tbody>{% for (provider, model, input, output) in prices %}<tr><th>{{ provider }} / {{ model }}</th><td>{{ input }}</td><td>{{ output }}</td></tr>{% endfor %}</tbody></table></div>
+                    <p><a href="https://developers.openai.com/api/docs/pricing">OpenAI pricing</a> · <a href="https://platform.claude.com/docs/en/about-claude/pricing">Claude pricing</a> · <a href="https://ai.google.dev/gemini-api/docs/pricing">Gemini pricing</a></p>
+                </details>
+            </fieldset>
+            <fieldset data-speedbench-selection><legend>Task groups</legend>
+                {% if let Some(error) = catalog_error %}<p role="alert" class="notice failure">{{ error }}</p>
+                {% else if catalog.tasks.is_empty() %}<p class="empty">No tasks in the catalog.</p>
+                {% else %}
+                <label class="check-option"><input type="checkbox" name="all_tasks" data-bench-all{% if !catalog.groups.contains_key("lite") %} checked{% endif %}>All tasks ({{ catalog.tasks.len() }})</label>
+                {% for (group, members) in catalog.groups %}<label class="check-option"><input type="checkbox" name="group:{{ group }}" data-bench-group="{{ members|join(" ") }}"{% if group.as_str() == "lite" %} checked{% endif %}>{{ group }} ({{ members.len() }})</label>{% endfor %}
+                <details><summary>Individual tasks</summary>
+                    {% for task in catalog.tasks %}<label class="check-option"><input type="checkbox" name="task:{{ task.id }}" value="{{ loop.index0 }}" data-bench-task>{{ task.title }}</label>{% endfor %}
+                </details>
+                {% endif %}
+            </fieldset>
+            <label>Rounds per agent<input type="number" name="rounds" data-bench-rounds min="1" max="{{ max_rounds }}" step="1" value="1" required></label>
+            <output class="schedule-count" data-bench-count data-limit="{{ max_calls }}" aria-live="polite">2 agents × {{ catalog.default_count() }} tasks</output>
+            <div id="matrix-feedback" role="alert"></div>
+            <button type="submit"{% if catalog.tasks.is_empty() %} disabled{% endif %}>Run benchmark</button>
+        </form>
+    </section>
+    <aside class="panel"><h2>Run history</h2>
+        {% for run in runs %}<a class="recent-run" href="/speedbench/{{ run.id }}"><strong>{{ run.agents.len() }} agents · {{ run.planned() }} requests each</strong>
+        <small>{{ run.started.format("%Y-%m-%d %H:%M UTC") }} · {{ run.mode.run_label() }} · {{ run.status.label() }}</small></a>
+        {% else %}<p class="empty">No SpeedBench runs yet.</p>{% endfor %}
+    </aside>
+</main>

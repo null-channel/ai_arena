@@ -20,6 +20,38 @@ pub struct MoveResponse {
     pub diagnostics: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub input: u64,
+    pub output: u64,
+}
+
+impl TokenUsage {
+    pub fn reported(input: u64, output: u64) -> Option<Self> {
+        (input > 0 || output > 0).then_some(Self { input, output })
+    }
+}
+
+#[derive(Default)]
+pub struct Completion {
+    pub reported_cost_usd: Option<f64>,
+    pub inference_host: Option<String>,
+    pub content: String,
+    pub usage: Option<TokenUsage>,
+}
+
+impl Completion {
+    pub fn into_move(self) -> AgentResult<MoveResponse> {
+        let chosen_move = serde_json::from_str(&self.content).map_err(|e| {
+            AgentError::InvalidResponse(format!("failed to parse JSON response: {e}"))
+        })?;
+        Ok(MoveResponse {
+            chosen_move,
+            diagnostics: None,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum AgentError {
     InvalidRequest(String),
@@ -67,6 +99,7 @@ pub type AgentResult<T> = Result<T, AgentError>;
 
 pub enum AIAgent {
     OpenAI(OpenAIAgent),
+    OpenRouter(crate::agents::openrouter::OpenRouterAgent),
     Anthropic(AnthropicAgent),
     Gemini(GeminiAgent),
     Ollama(OllamaAgent),
@@ -75,6 +108,7 @@ pub enum AIAgent {
 impl AIAgent {
     pub fn name(&self) -> &str {
         match self {
+            AIAgent::OpenRouter(agent) => &agent.name,
             AIAgent::OpenAI(agent) => agent.name(),
             AIAgent::Anthropic(agent) => agent.name(),
             AIAgent::Gemini(agent) => agent.name(),
@@ -82,8 +116,19 @@ impl AIAgent {
         }
     }
 
+    pub async fn completion(&self, request: &MoveRequest) -> AgentResult<Completion> {
+        match self {
+            Self::OpenRouter(agent) => agent.completion(request).await,
+            Self::OpenAI(agent) => agent.completion(request).await,
+            Self::Anthropic(agent) => agent.completion(request).await,
+            Self::Gemini(agent) => agent.completion(request).await,
+            Self::Ollama(agent) => agent.completion(request).await,
+        }
+    }
+
     pub async fn execute_turn(&self, request: &MoveRequest) -> AgentResult<MoveResponse> {
         match self {
+            AIAgent::OpenRouter(agent) => agent.completion(request).await?.into_move(),
             AIAgent::OpenAI(agent) => agent.execute_turn(request).await,
             AIAgent::Anthropic(agent) => agent.execute_turn(request).await,
             AIAgent::Gemini(agent) => agent.execute_turn(request).await,

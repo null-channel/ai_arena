@@ -1,0 +1,17 @@
+<main class="grid" hx-history="false">
+    <section class="panel setup"><h1>CodeBench</h1>
+        <h2>Inventory ledger</h2>
+        <p>Generate a Python ledger and its unit tests. Compare the lines those tests exercise with the acceptance checks of inventory behavior.</p>
+        <details><summary>Task given to the model</summary><pre>{{ task }}</pre></details>
+        <form method="post" action="/codebench" class="bench-form">
+            {{ agent|safe }}
+            <p>Enable <strong>Save results</strong> in the navigation menu before starting to keep the code, scores, and your review after a restart.</p>
+            <button type="submit">Generate and score</button>
+        </form>
+    </section>
+    <aside class="panel"><h2>Run history</h2>
+        {% for run in runs %}<a class="recent-run" href="/codebench/{{ run.id }}"><strong>{{ run.model }}</strong>
+        <small>{{ run.started.format("%Y-%m-%d %H:%M UTC") }} · {{ run.mode.run_label() }} · {{ run.status }}{% if let Some(review) = run.review %} · Reviewed{% if let Some(rating) = review.rating %} {{ rating }}/5{% endif %}{% endif %}</small></a>
+        {% else %}<p class="empty">No CodeBench runs yet.</p>{% endfor %}
+    </aside>
+</main>

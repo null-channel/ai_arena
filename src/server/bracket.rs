@@ -44,6 +44,12 @@ pub(super) async fn create_bracket(
     request: CreateBracketRequest,
 ) -> Result<String, AppError> {
     validate_size(request.agents.len(), request.best_of)?;
+    for agent in &request.agents {
+        agent
+            .generation
+            .validate(agent.agent, &agent.model)
+            .map_err(AppError::BadRequest)?;
+    }
     let game = Game::new(&request.game_type)
         .ok_or_else(|| AppError::BadRequest("Unknown game type.".into()))?;
     let concurrency = request.concurrency_limit.unwrap_or(4);

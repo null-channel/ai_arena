@@ -1,0 +1,23 @@
+<main hx-history="false">
+    <div class="panel-heading">
+        <h1>Agents</h1>
+        <a class="button" href="#new-agent-name">New agent</a>
+    </div>
+    <div class="grid">
+        <section class="panel"><h2>Saved agents</h2>
+            {% if agents.is_empty() %}<p class="empty">No saved agents.</p>{% else %}
+            <table><thead><tr><th>Agent</th><th>Model</th></tr></thead><tbody>
+            {% for (name, config) in agents %}<tr><th scope="row">{{ name }}</th><td>{{ "{:?}"|format(config.agent) }} / {{ config.model }}{{ config.generation.label() }}</td></tr>{% endfor %}
+            </tbody></table>
+            {% endif %}
+        </section>
+        <section class="panel"><h2>New agent</h2>
+            <form method="post" action="/admin/agents" class="bench-form" data-agent>
+                {% if !error.is_empty() %}<p role="alert" class="notice failure">{{ error }}</p>{% endif %}
+                <label>Name<input id="new-agent-name" name="name" value="{{ name }}" required maxlength="160"></label>
+                {{ fields|safe }}
+                <button type="submit">Create agent</button>
+            </form>
+        </section>
+    </div>
+</main>

@@ -1,0 +1,43 @@
+<main class="stack" hx-history="false">
+    <a class="back-link" href="/codebench">← CodeBench runs</a>
+    <section id="code-run" class="panel stack"{% if run.running %} hx-get="/codebench/{{ run.id }}" hx-trigger="every 3s" hx-select="#code-run" hx-swap="outerHTML"{% endif %}>
+        <div><p class="eyebrow">{{ run.mode.run_label() }} · Inventory ledger v1</p><h1>{{ run.model }}</h1></div>
+        <p role="status">{{ run.status }}</p>
+        {% if let Some(score) = run.score %}
+        <h2>Automated score</h2>
+        {% if !score.checks.is_empty() %}<p><strong>{{ score.passed() }} / {{ score.checks.len() }} acceptance checks passed</strong></p>
+        <ul>{% for check in score.checks %}<li>{{ check.name }} · {% if check.passed %}Passed{% else %}Failed<pre>{{ check.detail }}</pre>{% endif %}</li>{% endfor %}</ul>{% endif %}
+        {% if let Some(sizes) = score.sizes %}
+        <div class="table-scroll"><table><caption>Static analysis</caption>
+            <thead><tr><th>File</th><th>Physical lines</th><th>Nonblank, noncomment lines</th><th>Functions</th><th>Classes</th><th>Ruff findings</th></tr></thead>
+            <tbody>{% for (name, size) in sizes.rows() %}
+            <tr><th>{{ name }}</th><td>{{ size.physical }}</td><td>{{ size.code }}</td><td>{% if let Some(n) = size.functions %}{{ n }}{% else %}—{% endif %}</td><td>{% if let Some(n) = size.classes %}{{ n }}{% else %}—{% endif %}</td><td>{% if let Some(n) = size.lint_count %}{{ n }}{% else %}—{% endif %}</td></tr>
+            {% if !size.lint.is_empty() %}<tr><td colspan="6"><details><summary>Lint findings for {{ name }} (first 20)</summary><ul>{% for finding in size.lint %}<li>{{ finding }}</li>{% endfor %}</ul></details></td></tr>{% endif %}
+            {% if let Some(message) = size.error %}<tr><td colspan="6">{{ message }}</td></tr>{% endif %}{% endfor %}</tbody>
+        </table></div>
+        {% endif %}
+        {% if let Some(suite) = score.suite %}
+        <h3>Generated tests</h3>
+        <p>{{ suite.run }} run · {{ suite.failures }} failures · {{ suite.errors }} errors · {{ suite.skipped }} skipped</p>
+        {% if let (Some(covered), Some(total)) = (suite.covered, suite.executable) %}<p><strong>{{ covered }} / {{ total }} executable program lines covered</strong>{{ suite.percent() }}</p>{% else %}<p>Line coverage unavailable{% if let Some(message) = suite.coverage_error %} · {{ message }}{% endif %}</p>{% endif %}
+        {% if !suite.missing.is_empty() %}<details><summary>Uncovered lines</summary><p>{{ suite.missing|join(", ") }}</p></details>{% endif %}
+        {% for message in suite.diagnostics %}<pre>{{ message }}</pre>{% endfor %}
+        {% endif %}
+        {% for message in score.errors %}<p role="alert" class="notice failure">{{ message }}</p>{% endfor %}
+        {% endif %}
+        <details><summary>Task given to the model</summary><pre>{{ run.task }}</pre></details>
+        {% if let Some(files) = run.submission %}
+        <h2>Generated code</h2>
+        <details open><summary>ledger.py</summary><pre><code>{{ files.program }}</code></pre></details>
+        <details><summary>test_ledger.py</summary><pre><code>{{ files.tests }}</code></pre></details>
+        {% if !run.running %}
+        <form id="review" class="bench-form" method="post" action="/codebench/{{ run.id }}/review">
+            <h2>Your review</h2>
+            {% if let Some(review) = run.review %}<p>Reviewed {{ review.updated.format("%Y-%m-%d %H:%M UTC") }}{% if let Some(rating) = review.rating %} · {{ rating }}/5{% endif %}</p>{% endif %}
+            <label>Optional code quality rating (1 = poor, 5 = excellent)<input type="number" name="rating" min="1" max="5" {% if let Some(review) = run.review %}{% if let Some(rating) = review.rating %}value="{{ rating }}"{% endif %}{% endif %}></label>
+            <label>Review notes<textarea name="notes" rows="5" required maxlength="8000">{% if let Some(review) = run.review %}{{ review.notes }}{% endif %}</textarea></label>
+            {% if run.mode.run_label() == "Practice" %}<p>Practice reviews last for this server session.</p>{% endif %}
+            <button type="submit">Save review</button>
+        </form>{% endif %}{% endif %}
+    </section>
+</main>

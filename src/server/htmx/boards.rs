@@ -80,7 +80,7 @@ fn player_slots_for_game(game_type: &str) -> Vec<PlayerSlot<'static>> {
                 piece_class: "piece-black",
             },
         ],
-        "RockPaperScissors" => vec![
+        "RockPaperScissors" | "Battleship" => vec![
             PlayerSlot {
                 agent_index: 0,
                 role_label: "Agent 1",
@@ -112,14 +112,15 @@ pub(super) fn render_player_legend(game_type: &str, agents: &[AIAgentConfig]) ->
                 <span class="player-mark {}">{}</span>
                 <span class="player-info">
                     <strong>{}</strong>
-                    <small>{} · {:?}</small>
+                    <small>{} · {:?}{}</small>
                 </span>
             </div>"#,
             slot.piece_class,
             html_escape(slot.mark),
             html_escape(&agent.model),
             html_escape(slot.role_label),
-            agent.agent
+            agent.agent,
+            html_escape(&agent.generation.label())
         ));
     }
     html.push_str("</div>");
@@ -378,6 +379,8 @@ mod tests {
                 temp: 0.7,
                 seed: None,
                 secret_profile: None,
+                generation: Default::default(),
+                inference_host: None,
                 api_endpoint: None,
                 prompt_file: None,
             },
@@ -387,6 +390,8 @@ mod tests {
                 temp: 0.7,
                 seed: None,
                 secret_profile: None,
+                generation: Default::default(),
+                inference_host: None,
                 api_endpoint: None,
                 prompt_file: None,
             },
@@ -416,6 +421,8 @@ mod tests {
                 temp: 0.7,
                 seed: None,
                 secret_profile: None,
+                generation: Default::default(),
+                inference_host: None,
                 api_endpoint: None,
                 prompt_file: None,
             },
@@ -425,6 +432,8 @@ mod tests {
                 temp: 0.7,
                 seed: None,
                 secret_profile: None,
+                generation: Default::default(),
+                inference_host: None,
                 api_endpoint: None,
                 prompt_file: None,
             },

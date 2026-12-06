@@ -93,28 +93,71 @@ function firstProviderSecret(select, provider) {
     const prefix = provider.toLowerCase();
     return Array.from(select.options).find(option =>
         !option.hasAttribute('data-configured-only') &&
-        option.value.toLowerCase().replace(/^secrets\./, '').startsWith(prefix)
+        option.value.toLowerCase().replace(/^secrets\./, '').replace(/^"/, '').startsWith(prefix)
     )?.value ?? '';
 }
 
-function updateAgent(card, providerChanged) {
-    const option = card.querySelector('[data-provider]').selectedOptions[0];
-    const model = card.querySelector('[data-model-input]');
+function updateAgent(card, providerChanged, preset) {
+    const provider = card.querySelector('[data-provider]');
+    if (preset) provider.value = preset.agent;
+    const option = provider.selectedOptions[0];
+    const model = card.querySelector('[data-agent-model]');
+    const custom = card.querySelector('[data-model-input]');
+    const secret = card.querySelector('[data-field="profile"] select');
     const local = option.value === 'Ollama';
-    if (providerChanged) {
-        const suggestions = option.dataset.models.split(' ');
-        card.querySelector('[data-model-list]').replaceChildren(...suggestions.map(id => new Option(id, id)));
-        model.value = suggestions[0];
-        const secret = card.querySelector('[data-field="profile"] select');
+    if (providerChanged || preset) {
+        const ids = option.dataset.models.split(' ').filter(Boolean);
+        model.replaceChildren(...ids.map(id => new Option(id, id)), new Option('Custom model…', ''));
+        custom.value = '';
+        card.querySelector('[data-field="host"] input').value = preset?.inference_host || '';
         secret.value = local ? '' : firstProviderSecret(secret, option.value);
     }
+    if (preset) {
+        if (!Array.from(model.options).some(opt => opt.value === preset.model)) {
+            model.insertBefore(new Option(preset.model, preset.model), model.lastElementChild);
+        }
+        model.value = preset.model;
+        const profile = preset.secret_profile || '';
+        if (profile && !Array.from(secret.options).some(entry => entry.value === profile)) {
+            const entry = new Option(profile, profile);
+            entry.dataset.configuredOnly = '';
+            secret.add(entry);
+        }
+        secret.value = profile;
+        card.querySelector('[data-field="temperature"] input').value = preset.temp;
+        card.querySelector('[data-field="endpoint"] input').value = preset.api_endpoint || 'http://localhost:11434';
+        card.querySelector('[name$="_prompt_file"]').value = preset.prompt_file || '';
+        card.querySelector('[name$="_max_output_tokens"]').value = preset.max_output_tokens ?? '';
+    }
+    custom.disabled = Boolean(model.value);
+    custom.closest('label').hidden = custom.disabled;
+    if (custom.disabled) model.name = custom.name;
+    else model.removeAttribute('name');
 
     // A family entry includes its YYYY-MM-DD snapshots.
-    const family = model.value.trim().replace(/-\d{4}-\d{2}-\d{2}$/, '');
+    const family = (model.value || custom.value).trim().replace(/-\d{4}-\d{2}-\d{2}$/, '');
     const supported = option.dataset.temperature.split(' ').filter(Boolean);
+    const reasoning = card.querySelector('[data-field="reasoning"] select');
+    let reasoningModel = local ? family.split(':')[0] : family;
+    if (option.value === 'Anthropic') reasoningModel = reasoningModel.replace(/-\d{8}$/, '');
+    const capabilities = JSON.parse(option.dataset.reasoningModels);
+    const levels = capabilities.find(([id]) => id === reasoningModel)?.[1] || '';
+    const selected = preset ? preset.reasoning : reasoning.value;
+    if (reasoning.dataset.levels !== levels) {
+        const options = levels.split(' ').filter(Boolean).map(level => {
+            const label = level === 'xhigh' ? 'Extra high' : level[0].toUpperCase() + level.slice(1);
+            return new Option(label, level);
+        });
+        reasoning.replaceChildren(new Option('Provider default', ''), ...options);
+        reasoning.dataset.levels = levels;
+    }
+    reasoning.value = selected && levels.split(' ').includes(selected) ? selected : '';
     const fields = {
-        temperature: supported.includes('*') || supported.includes(family),
+        reasoning: Boolean(levels),
+        temperature: (supported.includes('*') || supported.includes(family)) &&
+            (option.value !== 'OpenAI' || !reasoning.value || reasoning.value === 'off'),
         endpoint: local,
+        host: option.value === 'OpenRouter',
         profile: !local,
     };
     for (const [name, enabled] of Object.entries(fields)) {
@@ -130,8 +173,15 @@ document.addEventListener('input', event => {
     }
 });
 document.addEventListener('change', event => {
-    if (event.target.matches('[data-provider]')) {
-        updateAgent(event.target.closest('[data-agent]'), true);
+    const card = event.target.closest('[data-agent]');
+    if (card) {
+        const saved = card.querySelector('[data-saved-agent]');
+        if (event.target === saved) {
+            if (saved.value) updateAgent(card, true, JSON.parse(saved.selectedOptions[0].dataset.config));
+        } else {
+            if (saved) saved.value = '';
+            updateAgent(card, event.target.matches('[data-provider]'));
+        }
     }
     const form = event.target.closest('form[action="/games/start"]');
     if (form && form.checkValidity()) {
@@ -167,23 +217,40 @@ document.addEventListener('htmx:afterSwap', event => {
     }
 });
 
+function selectedTaskCount(form) {
+    const tasks = form.querySelectorAll('[data-bench-task]');
+    const checked = form.querySelectorAll('[data-bench-task]:checked');
+    const all = form.querySelector('[data-bench-all]');
+    if (form.querySelector('[data-speedbench-selection]')) {
+        if (all?.checked) return tasks.length;
+        const indices = new Set(Array.from(checked, task => task.value));
+        for (const group of form.querySelectorAll('[data-bench-group]:checked')) {
+            for (const index of group.dataset.benchGroup.split(' ')) indices.add(index);
+        }
+        return indices.size;
+    }
+    all.checked = tasks.length > 0 && checked.length === tasks.length;
+    all.indeterminate = checked.length > 0 && checked.length < tasks.length;
+    return checked.length;
+}
+
 function updateMatrix(form) {
     const cards = Array.from(form.querySelectorAll('[data-agent]'));
-    const kubeCount = form.querySelector('[data-kube-count]');
+    const taskCount = form.querySelector('[data-bench-count]');
     cards.forEach((card, index) => {
         card.querySelectorAll('[data-seat]').forEach(label => { label.textContent = index + 1; });
-        card.querySelector('[data-remove-agent]').disabled = cards.length <= (kubeCount ? 1 : 2);
+        card.querySelector('[data-remove-agent]').disabled = cards.length <= (taskCount ? 1 : 2);
     });
-    if (kubeCount) {
-        const tasks = form.querySelectorAll('[data-kube-task]:checked').length;
-        const available = form.querySelectorAll('[data-kube-task]').length;
-        const selectAll = form.querySelector('[data-kube-all]');
-        selectAll.checked = available > 0 && tasks === available;
-        selectAll.indeterminate = tasks > 0 && tasks < available;
-        const total = cards.length * tasks;
-        const limit = Number(kubeCount.dataset.limit);
-        kubeCount.textContent = `${cards.length} ${cards.length === 1 ? 'agent' : 'agents'} × ${tasks} ${tasks === 1 ? 'task' : 'tasks'} · ${total} ${total === 1 ? 'run' : 'runs'}${total > limit ? ' (limit ' + limit + ')' : ''}`;
-        form.querySelector('button[type=submit]').disabled = total === 0 || total > limit;
+    if (taskCount) {
+        const tasks = selectedTaskCount(form);
+        const rounds = form.elements.rounds;
+        const total = cards.length * tasks * (rounds ? rounds.valueAsNumber : 1);
+        const maxAgents = Number(form.dataset.maxAgents || Infinity);
+        form.querySelector('[data-add-agent]').disabled = cards.length >= maxAgents;
+        const limit = Number(taskCount.dataset.limit);
+        const roundLabel = rounds ? ` × ${rounds.value} ${rounds.valueAsNumber === 1 ? 'round' : 'rounds'}` : '';
+        taskCount.textContent = `${cards.length} ${cards.length === 1 ? 'agent' : 'agents'} × ${tasks} ${tasks === 1 ? 'task' : 'tasks'}${roundLabel} · ${Number.isFinite(total) ? total : '—'} ${total === 1 ? 'run' : 'runs'}${total > limit ? ' (limit ' + limit + ')' : ''}`;
+        form.querySelector('button[type=submit]').disabled = !(total > 0 && total <= limit);
         return;
     }
     const bracket = Boolean(form.elements.best_of);
@@ -223,18 +290,24 @@ document.addEventListener('click', event => {
         form.querySelector('#agent-list').append(card);
         card.querySelector('[data-provider]').focus();
     } else {
-        button.closest('[data-agent]').remove();
+        (button.closest('[data-roster-entry]') || button.closest('[data-agent]')).remove();
         form.querySelector('[data-add-agent]').focus();
     }
     updateMatrix(form);
 });
 document.addEventListener('input', event => {
-    if (event.target.matches('[data-kube-all]')) {
-        for (const task of event.target.form.querySelectorAll('[data-kube-task]')) {
+    if (event.target.closest('[data-speedbench-selection]')) {
+        if (event.target.checked && event.target.matches('[data-bench-all]')) {
+            for (const item of event.target.form.querySelectorAll('[data-bench-task], [data-bench-group]')) item.checked = false;
+        } else if (event.target.checked) {
+            event.target.form.elements.all_tasks.checked = false;
+        }
+    } else if (event.target.matches('[data-bench-all]')) {
+        for (const task of event.target.form.querySelectorAll('[data-bench-task]')) {
             task.checked = event.target.checked;
         }
     }
-    if (event.target.matches('[data-kube-all], [data-kube-task]') || (['repetitions', 'best_of'].includes(event.target.name) && event.target.form?.querySelector('[data-match-count]'))) {
+    if (event.target.matches('[data-bench-all], [data-bench-group], [data-bench-task], [data-bench-rounds]') || (['repetitions', 'best_of'].includes(event.target.name) && event.target.form?.querySelector('[data-match-count]'))) {
         updateMatrix(event.target.form);
     }
 });
@@ -259,7 +332,8 @@ function initBenchModels(form) {
     const presets = select.querySelector('optgroup');
     const chips = picker.querySelector('.model-chips');
     const custom = picker.querySelector('.custom-model');
-    const provider = custom.querySelector('[data-custom-provider]');
+    const provider = picker.querySelector('[data-bench-provider]');
+    let configured = Array.from(presets.children, option => option.value);
     const modelId = custom.querySelector('[data-custom-id]');
     const feedback = custom.querySelector('[data-model-feedback]');
     const input = form.elements.models;
@@ -270,6 +344,17 @@ function initBenchModels(form) {
     const initialProviders = modelProviders(selected());
     // A validation response restores submitted choices, including "Use run default".
     const manualKeys = new Set(providerKeys.filter(key => key.value || initialProviders.has(key.name.slice(4))));
+
+    function showProvider() {
+        const prefix = provider.value + ':';
+        presets.replaceChildren(...configured.filter(id => id.startsWith(prefix))
+            .map(id => new Option(id.slice(prefix.length), id)));
+        select.value = '';
+        custom.hidden = true;
+        modelId.value = '';
+        render();
+    }
+    provider.addEventListener('change', showProvider);
 
     function updateKeys(models) {
         const providers = modelProviders(models);
@@ -304,7 +389,7 @@ function initBenchModels(form) {
             item.append(model, remove);
             chips.append(item);
         }
-        for (const option of presets.children) option.disabled = models.has(option.value);
+        for (const option of select.querySelectorAll('optgroup option')) option.disabled = models.has(option.value);
         updateKeys(models);
         updateBenchForm(form);
     }
@@ -321,7 +406,7 @@ function initBenchModels(form) {
     select.addEventListener('change', () => {
         custom.hidden = select.value !== 'custom';
         feedback.textContent = '';
-        if (!custom.hidden) provider.focus();
+        if (!custom.hidden) modelId.focus();
         else if (select.value) add(select.value);
     });
     async function addCustom(save) {
@@ -335,6 +420,7 @@ function initBenchModels(form) {
         if (save) {
             feedback.textContent = 'Saving…';
             custom.disabled = true;
+            provider.disabled = true;
             const launch = form.querySelector('button[type=submit]');
             launch.disabled = true;
             try {
@@ -344,12 +430,14 @@ function initBenchModels(form) {
                 });
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Could not save model.');
-                presets.replaceChildren(...data.map(name => new Option(name, name)));
+                configured = data;
+                showProvider();
             } catch (error) {
                 feedback.textContent = error.message;
                 return;
             } finally {
                 custom.disabled = false;
+                provider.disabled = false;
                 launch.disabled = false;
             }
         }
@@ -366,7 +454,7 @@ function initBenchModels(form) {
     input.addEventListener('input', render);
     picker.hidden = false;
     form.querySelector('[data-model-editor]').open = false;
-    render();
+    showProvider();
 }
 
 function formatBenchTimes(root) {
@@ -379,7 +467,7 @@ function formatBenchTimes(root) {
 
 document.addEventListener('DOMContentLoaded', () => {
     const form = document.querySelector('.bench-form');
-    if (form?.querySelector('[data-kube-count]')) updateMatrix(form);
+    if (form?.querySelector('[data-bench-count]')) updateMatrix(form);
     if (form?.querySelector('[data-model-picker]')) {
         initBenchModels(form);
         form.addEventListener('input', () => updateBenchForm(form));

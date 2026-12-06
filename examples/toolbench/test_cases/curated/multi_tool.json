@@ -1,0 +1,18 @@
+[
+  {
+    "id": "multi_tool__search_then_timer",
+    "family": "multi_tool",
+    "prompt": "Find my note about the pasta recipe, then start a timer for the number of minutes it says to boil.",
+    "expected_tools": ["search_notes", "start_timer_minutes"],
+    "mode": "sequence",
+    "notes": "The timer length depends on the search result, so the calls must happen in order."
+  },
+  {
+    "id": "multi_tool__note_and_timer",
+    "family": "multi_tool",
+    "prompt": "Save a note titled Tea that says steep for three minutes, and start a 180 second timer.",
+    "expected_tools": ["create_note", "start_timer_seconds"],
+    "mode": "parallel",
+    "notes": "The two calls are independent and can be issued in one turn."
+  }
+]

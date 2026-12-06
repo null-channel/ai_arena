@@ -57,11 +57,11 @@ async fn start_multi(
         },
         Err(error) => error,
     };
-    let profiles = state.secrets.lock().await.key_names();
+    let choices = state.agent_choices().await;
     (
         StatusCode::BAD_REQUEST,
         Html(htmx::render_form(
-            &profiles,
+            &choices,
             &defaults,
             RunMode::Multi,
             Some((repetitions, concurrency)),

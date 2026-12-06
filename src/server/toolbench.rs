@@ -196,9 +196,7 @@ impl Default for Toolbench {
             });
         Self {
             binary,
-            data: env::var_os("ARENA_TOOLBENCH_DATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| siblings.join("tool-call-test-data")),
+            data: crate::inputs::configured("ARENA_TOOLBENCH_DATA", "toolbench"),
             results: env::var_os("ARENA_TOOLBENCH_RESULTS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
@@ -239,13 +237,16 @@ impl Toolbench {
 
     pub async fn start(&self, settings: Settings, mode: ArenaMode) -> Result<Uuid, String> {
         settings.validate()?;
-        let data = fs::canonicalize(&self.data).await.map_err(|_| {
-            "Set ARENA_TOOLBENCH_DATA to the local tool-call-test-data directory.".to_string()
-        })?;
+        let data = fs::canonicalize(&self.data)
+            .await
+            .map_err(|e| format!("Tool Calling input directory {}: {e}", self.data.display()))?;
         let tools = data.join("tools");
         let cases = data.join("test_cases");
         if !tools.is_dir() || !cases.is_dir() {
-            return Err("ARENA_TOOLBENCH_DATA must contain tools/ and test_cases/.".into());
+            return Err(format!(
+                "{} must contain tools/ and test_cases/.",
+                data.display()
+            ));
         }
         let id = Uuid::new_v4();
         let mut command = Command::new(&self.binary);

@@ -1,0 +1,12 @@
+Inventory ledger example
+
+This is a small public sample of a CodeBench task. Write two files for Python 3.12 with the standard library only: ledger.py, and a unittest suite for it in test_ledger.py.
+
+ledger.py defines run(commands). Each call begins with an empty shelf and works through commands in order. An entry takes one of three forms:
+["add", item, count] puts count units of item on the shelf.
+["remove", item, count] takes count units of item off the shelf.
+["snapshot"] saves a copy of the shelf as it stands.
+
+item is a string of at least one character and count is an integer of at least 1. Skip any entry that does not match one of these forms, or that removes more units than the shelf holds, and record its position in commands, counting from 0.
+
+run returns a dict with three keys. "stock" lists the shelf as [item, count] pairs in alphabetical order, without the items that have run out. "snapshots" holds one such list per snapshot, oldest first. "errors" lists the positions of the skipped entries in ascending order.

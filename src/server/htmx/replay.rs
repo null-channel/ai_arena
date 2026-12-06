@@ -1,5 +1,5 @@
 use super::{
-    boards::render_human_state,
+    boards::{render_human_state, render_player_legend},
     layout::{html_escape, layout, render_status_badge},
 };
 use crate::server::state::ArenaMode;
@@ -30,6 +30,7 @@ pub(in crate::server) fn render_replay_page(
         render_status_badge(&GameStatus::from_storage(&run.status)),
     );
 
+    content.push_str(&render_player_legend(&run.game_type, &run.agents));
     if events.is_empty() {
         content.push_str("<div class=\"empty\">This run has no recorded turns.</div>");
     } else {

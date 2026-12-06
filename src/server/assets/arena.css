@@ -77,6 +77,7 @@ details.section-menu { position: relative; margin: 0; }
 .panel { padding: clamp(18px, 2vw, 28px); background: var(--surface); border: 1px solid var(--line); border-radius: 2px; min-width: 0; }
 .panel-heading, .session-top, .actions, .foot-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .panel-heading { margin-bottom: 22px; }
+#new-agent-name { scroll-margin-top: 5rem; }
 .switch, .filters { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
 .switch { border: 1px solid var(--line); background: light-dark(#e5e7dc, #080a08); padding: 3px; border-radius: 2px; }
 .switch a, .filters a { padding: 6px 11px; border-radius: 2px; color: var(--muted); font-size: .76rem; font-weight: 600; text-decoration: none; }
@@ -194,7 +195,15 @@ pre { padding: 12px; border-radius: 2px; background: var(--subtle); overflow: au
     .game-board td { height: 34px; }
 }
 
+.speedbench-heading { display: grid; gap: .75rem; }
+.speedbench-heading .eyebrow { margin: 0; }
+.speedbench-heading h1 { font-size: clamp(2rem, 4vw, 3.5rem); line-height: 1.15; }
+.speedbench-agent { display: grid; min-width: 0; gap: .75rem; }
 .bench-form { display: grid; gap: 18px; }
+[data-roster-entry] { min-width: 0; border: 1px solid var(--line); background: var(--subtle); }
+[data-roster-entry] .agent-card { border: 0; }
+[data-roster-entry] fieldset { margin: 0 16px 16px; }
+[data-roster-entry] fieldset label + label { margin-top: 8px; }
 .bench-form textarea { resize: vertical; }
 .bench-form .check-option { display: flex; gap: 8px; align-items: center; }
 .bench-form button { justify-self: start; }
@@ -246,3 +255,7 @@ pre { padding: 12px; border-radius: 2px; background: var(--subtle); overflow: au
 .bracket-round:not(:first-child) .bracket-slot::before {
     content: ""; position: absolute; right: 100%; width: 1rem; border-top: 1px solid var(--line);
 }
+
+.secret-row { border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere; }
+.secret-row > summary { color: var(--ink); }
+.secret-row form { margin-top: 12px; }

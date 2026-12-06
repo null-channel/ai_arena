@@ -1,0 +1,27 @@
+[
+  {
+    "family": "note_by_action",
+    "name": "create_note",
+    "description": "Save a new note with a title and body.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Title of the new note." },
+        "body": { "type": "string", "description": "Text of the new note." }
+      },
+      "required": ["title", "body"]
+    }
+  },
+  {
+    "family": "note_by_action",
+    "name": "search_notes",
+    "description": "Find existing notes whose title or body matches a query.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": { "type": "string", "description": "Words to look for." }
+      },
+      "required": ["query"]
+    }
+  }
+]

@@ -1,5 +1,7 @@
+mod agents;
 mod batch;
 mod bracket;
+mod codebench;
 mod error;
 mod games;
 mod kubebench;
@@ -9,6 +11,7 @@ mod multi;
 mod router;
 mod runs;
 mod secrets;
+mod speedbench;
 mod toolbench;
 mod turing;
 mod websocket;
@@ -64,4 +67,18 @@ async fn private_response(request: axum::extract::Request, next: Next) -> Respon
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
+}
+
+fn optional_number<'de, T: std::str::FromStr, D: serde::Deserializer<'de>>(
+    field: D,
+) -> Result<Option<T>, D::Error>
+where
+    T::Err: std::fmt::Display,
+{
+    let value = String::deserialize(field)?;
+    if value.is_empty() {
+        Ok(None)
+    } else {
+        value.parse().map(Some).map_err(serde::de::Error::custom)
+    }
 }

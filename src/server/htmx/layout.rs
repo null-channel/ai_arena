@@ -15,6 +15,14 @@ const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        name: "SpeedBench",
+        views: &[("/speedbench", "Console")],
+    },
+    Section {
+        name: "CodeBench",
+        views: &[("/codebench", "Console")],
+    },
+    Section {
         name: "Tool Calling",
         views: &[
             ("/toolbench", "Console"),
@@ -34,6 +42,10 @@ const SECTIONS: &[Section] = &[
             ("/turing", "Console"),
             ("/turing/scores", "Viewer standings"),
         ],
+    },
+    Section {
+        name: "Admin",
+        views: &[("/admin/secrets", "Secrets"), ("/admin/agents", "Agents")],
     },
 ];
 

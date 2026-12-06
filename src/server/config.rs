@@ -72,6 +72,8 @@ impl Default for FormDefaults {
                 temp: 0.7,
                 seed: Some(100),
                 secret_profile: Some("openai.general".to_string()),
+                generation: Default::default(),
+                inference_host: None,
                 api_endpoint: Some("http://192.168.1.104:11434".to_string()),
                 prompt_file: None,
             },
@@ -81,6 +83,8 @@ impl Default for FormDefaults {
                 temp: 0.7,
                 seed: Some(100),
                 secret_profile: Some("openai.general".to_string()),
+                generation: Default::default(),
+                inference_host: None,
                 api_endpoint: Some("http://192.168.1.104:11434".to_string()),
                 prompt_file: None,
             },
@@ -96,6 +100,8 @@ pub struct AgentFormDefaults {
     pub seed: Option<u64>,
     pub secret_profile: Option<String>,
     pub api_endpoint: Option<String>,
+    pub generation: crate::generation::GenerationSettings,
+    pub inference_host: Option<String>,
     pub prompt_file: Option<String>,
 }
 
@@ -105,6 +111,7 @@ impl AgentFormDefaults {
         if model.is_empty() {
             return Err("Enter a model name for each player.".into());
         }
+        self.generation.validate(self.kind, &model)?;
         let temperature = if self.kind.supports_temperature(&model) {
             self.temp
         } else {
@@ -115,12 +122,16 @@ impl AgentFormDefaults {
         }
         Ok(AIAgentConfig {
             model,
+            generation: self.generation,
             agent: self.kind,
             temp: temperature,
             seed: self.seed,
             secret_profile: self
                 .secret_profile
                 .filter(|_| self.kind != AgentKind::Ollama),
+            inference_host: self
+                .inference_host
+                .filter(|_| self.kind == AgentKind::OpenRouter),
             api_endpoint: (self.kind == AgentKind::Ollama).then(|| {
                 self.api_endpoint
                     .unwrap_or_else(|| "http://localhost:11434".into())

@@ -2,8 +2,18 @@ use serde_json::json;
 
 use crate::agent::MoveRequest;
 
+pub const CODEBENCH_TASK_ID: &str = "codebench-ledger-v1";
+
+pub const SPEEDBENCH_TASK_ID: &str = "speedbench-v1";
+
 pub fn system_prompt(request: &MoveRequest, custom_prompt: Option<&str>) -> String {
-    let mut system = "You are a game-playing AI. Respond with only JSON matching the expected schema. Use the gamestate to make only valid moves. Do not include any text outside JSON.".to_string();
+    let mut system = if request.game_id == CODEBENCH_TASK_ID {
+        "You are a software engineer. Return only JSON matching the requested schema."
+    } else if request.game_id == SPEEDBENCH_TASK_ID {
+        "Solve the task and return only the requested JSON object."
+    } else {
+        "You are a game-playing AI. Respond with only JSON matching the expected schema. Use the gamestate to make only valid moves. Do not include any text outside JSON."
+    }.to_string();
 
     if let Some(instructions) = &request.instructions {
         system.push_str(" ");

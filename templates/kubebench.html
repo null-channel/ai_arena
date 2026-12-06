@@ -10,10 +10,10 @@
                 <button type="button" class="roster-action" data-add-agent>+ Add agent</button>
             </fieldset>
             <fieldset><legend>Tasks</legend>
-                <label class="check-option"><input type="checkbox" data-kube-all{% if tasks.is_empty() %} disabled{% else %} checked{% endif %}>Run all tests</label>
-                {% for task in tasks %}<label class="check-option"><input type="checkbox" name="task:{{ task.id }}" checked data-kube-task>{{ task.title }}</label>{% endfor %}
+                <label class="check-option"><input type="checkbox" data-bench-all{% if tasks.is_empty() %} disabled{% else %} checked{% endif %}>Run all tests</label>
+                {% for task in tasks %}<label class="check-option"><input type="checkbox" name="task:{{ task.id }}" checked data-bench-task>{{ task.title }}</label>{% endfor %}
             </fieldset>
-            <output class="schedule-count" data-kube-count data-limit="{{ limit }}" aria-live="polite">1 agent × {{ tasks.len() }} tasks</output>
+            <output class="schedule-count" data-bench-count data-limit="{{ limit }}" aria-live="polite">1 agent × {{ tasks.len() }} tasks</output>
             <div id="matrix-feedback" role="alert"></div>
             {% else %}
             {{ agent|safe }}

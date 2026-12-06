@@ -57,7 +57,7 @@ async fn setup(
     selection: String,
     matrix: bool,
 ) -> Result<Html<String>, AppError> {
-    let profiles = state.secrets.lock().await.key_names();
+    let choices = state.agent_choices().await;
     let (tasks, error) = match state.kubebench.catalog().await {
         Ok(tasks) => (tasks, error),
         Err(reason) => (Vec::new(), reason),
@@ -66,10 +66,10 @@ async fn setup(
     let agent = if matrix {
         let mut blank = config.clone();
         blank.model.clear();
-        agent_template = htmx::render_agent("newslot", 2, &blank, &profiles, true);
-        htmx::render_agent("slot1", 1, config, &profiles, true)
+        agent_template = htmx::render_agent("newslot", 2, &blank, &choices, true);
+        htmx::render_agent("slot1", 1, config, &choices, true)
     } else {
-        htmx::render_agent("agent", 1, config, &profiles, false)
+        htmx::render_agent("agent", 1, config, &choices, false)
     };
     let recent = state
         .kubebench
@@ -111,6 +111,10 @@ struct Launch {
     agent_temp: Option<f32>,
     agent_secret_profile: Option<String>,
     agent_api_endpoint: Option<String>,
+    agent_reasoning: Option<String>,
+    #[serde(default, deserialize_with = "super::optional_number")]
+    agent_max_output_tokens: Option<std::num::NonZeroU32>,
+    agent_inference_host: Option<String>,
     agent_prompt_file: Option<String>,
 }
 async fn start(
@@ -136,6 +140,11 @@ async fn start(
         temp: form.agent_temp.unwrap_or(0.7),
         seed: None,
         secret_profile: form.agent_secret_profile.filter(|s| !s.is_empty()),
+        generation: crate::generation::GenerationSettings {
+            reasoning: form.agent_reasoning.filter(|v| !v.is_empty()),
+            max_output_tokens: form.agent_max_output_tokens,
+        },
+        inference_host: form.agent_inference_host,
         api_endpoint: form.agent_api_endpoint,
         prompt_file: form.agent_prompt_file.filter(|s| !s.is_empty()),
     };
@@ -151,7 +160,15 @@ async fn start(
             let id = state
                 .kubebench
                 .start(
-                    vec![(format!("{:?} / {}", config.kind, config.model), agent)],
+                    vec![(
+                        format!(
+                            "{:?} / {}{}",
+                            config.kind,
+                            config.model,
+                            config.generation.label()
+                        ),
+                        agent,
+                    )],
                     tasks,
                     mode,
                     false,
@@ -205,7 +222,12 @@ async fn start_matrix(
         let mut agents = Vec::with_capacity(configs.len());
         let secrets = state.secrets.lock().await;
         for (index, config) in configs.into_iter().enumerate() {
-            let label = format!("{:?} / {}", config.agent, config.model);
+            let label = format!(
+                "{:?} / {}{}",
+                config.agent,
+                config.model,
+                config.generation.label()
+            );
             let agent = build_agent(index, config, &secrets)
                 .map_err(|e| format!("Agent {}: {e}", index + 1))?;
             agents.push((label, agent));

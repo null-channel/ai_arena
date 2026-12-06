@@ -57,12 +57,7 @@ pub(super) struct Turing {
 impl Default for Turing {
     fn default() -> Self {
         Self {
-            content: env::var_os("ARENA_TURING_CONTENT")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../2026/summer/events/turing-test/content")
-                }),
+            content: crate::inputs::configured("ARENA_TURING_CONTENT", "turing"),
             results: env::var_os("ARENA_TURING_RESULTS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {

@@ -92,11 +92,7 @@ pub(super) struct Kubebench {
 impl Default for Kubebench {
     fn default() -> Self {
         Self {
-            data: env::var_os("ARENA_KUBEBENCH_TASKS")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../kubebench-tasks")
-                }),
+            data: crate::inputs::configured("ARENA_KUBEBENCH_TASKS", "kubebench/tasks"),
             results: env::var_os("ARENA_KUBEBENCH_RESULTS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {

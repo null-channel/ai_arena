@@ -127,6 +127,12 @@ pub(super) async fn create_matrix_job(
     request: CreateMatrixRequest,
     mode: super::config::RunMode,
 ) -> Result<MatrixJobResponse, AppError> {
+    for agent in &request.agents {
+        agent
+            .generation
+            .validate(agent.agent, &agent.model)
+            .map_err(AppError::BadRequest)?;
+    }
     let game = Game::new(&request.game_type)
         .ok_or_else(|| AppError::BadRequest("Invalid game type".to_string()))?;
     let schedule = pair_schedule(request.agents.len(), request.repetitions)?;

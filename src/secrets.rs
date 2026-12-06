@@ -6,12 +6,11 @@ use base64::{Engine as _, engine::general_purpose};
 use pbkdf2::{hmac::Hmac, pbkdf2};
 use rand::{RngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
-use std::env;
+use sha2::{Digest, Sha256};
 use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::{fmt::write, fs};
+use std::{env, fs};
 
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
@@ -23,6 +22,7 @@ pub struct SecretsManager {
     pub mode: SecretMode,
     pub secrets: toml::Value,
     pub config_path: PathBuf,
+    pub(crate) file_digest: Option<[u8; 32]>,
     pub encryption_key: Option<[u8; KEY_LEN]>,
     pub salt: Option<[u8; SALT_LEN]>,
 }
@@ -41,6 +41,14 @@ struct EncryptedFile {
     data: String, // Base64 encoded ciphertext or plain TOML content if not encrypted
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum SecretEdit {
+    Create { name: String, value: String },
+    Rename { name: String, new_name: String },
+    Delete { name: String },
+}
+
 #[derive(Debug)]
 pub enum SecretsError {
     FileNotFound(String),
@@ -51,6 +59,7 @@ pub enum SecretsError {
     EncryptionError(String),
     DecryptionError(String),
     SetSecretError(String),
+    Conflict(String),
 }
 
 impl std::fmt::Display for SecretsError {
@@ -63,12 +72,46 @@ impl std::fmt::Display for SecretsError {
             SecretsError::IoError(msg) => write!(f, "IO error: {}", msg),
             SecretsError::EncryptionError(msg) => write!(f, "Encryption error: {}", msg),
             SecretsError::DecryptionError(msg) => write!(f, "Decryption error: {}", msg),
+            SecretsError::Conflict(msg) => f.write_str(msg),
             SecretsError::SetSecretError(msg) => write!(f, "Set Secret error: {}", msg),
         }
     }
 }
 
 impl std::error::Error for SecretsError {}
+
+// Keep literal dots in existing TOML keys distinct from nested table paths.
+fn key_parts(mut path: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    loop {
+        if path.starts_with('"') {
+            let mut quoted = serde_json::Deserializer::from_str(path).into_iter::<String>();
+            if let Some(Ok(part)) = quoted.next() {
+                let rest = &path[quoted.byte_offset()..];
+                if rest.is_empty() {
+                    parts.push(part);
+                    break;
+                }
+                if let Some(tail) = rest.strip_prefix('.') {
+                    parts.push(part);
+                    path = tail;
+                    continue;
+                }
+            }
+        }
+        match path.split_once('.') {
+            Some((head, tail)) => {
+                parts.push(head.to_owned());
+                path = tail;
+            }
+            None => {
+                parts.push(path.to_owned());
+                break;
+            }
+        }
+    }
+    parts
+}
 
 impl SecretsManager {
     /// Get the default secrets file path following XDG standards
@@ -91,15 +134,12 @@ impl SecretsManager {
 
     /// Load secrets from a specific path
     pub fn load_from_path(path: &Path) -> Result<Self, SecretsError> {
-        if !path.exists() {
-            return Ok(Self {
-                mode: SecretMode::Env,
-                secrets: toml::Value::Table(toml::map::Map::new()),
-                config_path: path.to_path_buf(),
-                encryption_key: None,
-                salt: None,
-            });
-        }
+        let content = match fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::empty_at(path)),
+            Err(e) => return Err(SecretsError::IoError(e.to_string())),
+        };
+        let digest = Sha256::digest(content.as_bytes()).into();
 
         // Check permissions
         if let Ok(metadata) = fs::metadata(path) {
@@ -112,14 +152,11 @@ impl SecretsManager {
             }
         }
 
-        let content = fs::read_to_string(path)
-            .map_err(|e| SecretsError::IoError(format!("Failed to read secrets file: {}", e)))?;
-
         // Try to parse as EncryptedFile structure
-        if let Ok(encrypted_file) = toml::from_str::<EncryptedFile>(&content) {
-            if encrypted_file.encrypted {
-                return Self::decrypt_and_load(path, encrypted_file);
-            }
+        if let Ok(encrypted_file) = toml::from_str::<EncryptedFile>(&content)
+            && encrypted_file.encrypted
+        {
+            return Self::decrypt_and_load(path, encrypted_file, digest);
         }
 
         // Fallback: Assume plain TOML
@@ -130,12 +167,28 @@ impl SecretsManager {
             mode: SecretMode::Secret,
             secrets,
             config_path: path.to_path_buf(),
+            file_digest: Some(digest),
             encryption_key: None,
             salt: None,
         })
     }
 
-    fn decrypt_and_load(path: &Path, file: EncryptedFile) -> Result<Self, SecretsError> {
+    pub fn empty_at(path: &Path) -> Self {
+        Self {
+            mode: SecretMode::Env,
+            secrets: toml::Table::new().into(),
+            config_path: path.to_owned(),
+            file_digest: None,
+            encryption_key: None,
+            salt: None,
+        }
+    }
+
+    fn decrypt_and_load(
+        path: &Path,
+        file: EncryptedFile,
+        digest: [u8; 32],
+    ) -> Result<Self, SecretsError> {
         let salt = general_purpose::STANDARD
             .decode(file.salt.ok_or_else(|| {
                 SecretsError::InvalidFormat("Missing salt for encrypted file".to_string())
@@ -186,6 +239,7 @@ impl SecretsManager {
             mode: SecretMode::Secret,
             secrets,
             config_path: path.to_path_buf(),
+            file_digest: Some(digest),
             encryption_key: Some(key),
             salt: Some(salt_bytes),
         })
@@ -218,8 +272,13 @@ impl SecretsManager {
         match value {
             toml::Value::Table(table) => {
                 for (name, child) in table {
-                    let path = if prefix.is_empty() {
+                    let name = if name.contains('.') || name.starts_with('"') || name.is_empty() {
+                        serde_json::to_string(name).expect("serialize key name")
+                    } else {
                         name.clone()
+                    };
+                    let path = if prefix.is_empty() {
+                        name
                     } else {
                         format!("{prefix}.{name}")
                     };
@@ -245,84 +304,101 @@ impl SecretsManager {
                 }
             }
             SecretMode::Secret => {
-                let parts: Vec<&str> = key.split('.').collect();
                 let mut current = &self.secrets;
-
-                for part in parts {
-                    match current.get(part) {
-                        Some(value) => current = value,
-                        None => return None,
-                    }
+                for part in key_parts(key) {
+                    current = current.get(&part)?;
                 }
-
-                match current {
-                    toml::Value::String(s) => Some(s.clone()),
-                    _ => None,
-                }
+                current.as_str().map(str::to_owned)
             }
         }
     }
 
-    /// Set a secret value (supports dot notation)
+    fn insert(&mut self, key: &str, value: toml::Value, replace: bool) -> Result<(), SecretsError> {
+        let parts = key_parts(key);
+        if parts.len() >= 80
+            || parts.iter().any(|part| {
+                part.is_empty() || part.trim() != part || part.chars().any(char::is_control)
+            })
+        {
+            return Err(SecretsError::SetSecretError(
+                "Enter a valid dot-separated name.".into(),
+            ));
+        }
+        let (leaf, parents) = parts.split_last().unwrap();
+        let mut table = self.secrets.as_table_mut().unwrap();
+        for part in parents {
+            table = table
+                .entry(part)
+                .or_insert_with(|| toml::Table::new().into())
+                .as_table_mut()
+                .ok_or_else(|| {
+                    SecretsError::Conflict("A secret already occupies part of that name.".into())
+                })?;
+        }
+        if table.get(leaf).is_some_and(|v| !replace || v.is_table()) {
+            return Err(SecretsError::Conflict(
+                "That name is already in use.".into(),
+            ));
+        }
+        table.insert(leaf.clone(), value);
+        Ok(())
+    }
+
+    /// Remove one leaf and prune the empty tables it leaves behind.
+    fn take(&mut self, name: &str) -> Result<toml::Value, SecretsError> {
+        fn remove(table: &mut toml::Table, path: &[String]) -> Option<toml::Value> {
+            let (head, tail) = path.split_first()?;
+            if !tail.is_empty() {
+                let child = table.get_mut(head)?.as_table_mut()?;
+                let value = remove(child, tail)?;
+                if child.is_empty() {
+                    table.remove(head);
+                }
+                Some(value)
+            } else if table.get(head)?.is_table() {
+                None
+            } else {
+                table.remove(head)
+            }
+        }
+        remove(self.secrets.as_table_mut().unwrap(), &key_parts(name))
+            .ok_or_else(|| SecretsError::SecretNotFound(name.to_owned()))
+    }
+
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), SecretsError> {
-        match self.mode {
-            SecretMode::Env => {
-                return Err(SecretsError::SetSecretError(
-                    "Can not set environment vars, run in secret mode to set".to_string(),
-                ));
-            }
-            SecretMode::Secret => {
-                let parts: Vec<&str> = key.split('.').collect();
-                let mut current = &mut self.secrets;
-
-                for (i, part) in parts.iter().enumerate() {
-                    if i == parts.len() - 1 {
-                        // Last part, set the value
-                        if let toml::Value::Table(map) = current {
-                            map.insert(part.to_string(), toml::Value::String(value.to_string()));
-                        } else {
-                            // If current is not a table (e.g. was empty), make it one
-                            // This logic is a bit simplified; handling deep nesting creation requires more work
-                            // For now, assume structure exists or is top-level
-                            if let toml::Value::Table(map) = current {
-                                map.insert(
-                                    part.to_string(),
-                                    toml::Value::String(value.to_string()),
-                                );
-                            }
-                        }
-                    } else {
-                        // Navigate or create table
-                        if !current.is_table() {
-                            *current = toml::Value::Table(toml::map::Map::new());
-                        }
-
-                        if let toml::Value::Table(map) = current {
-                            if !map.contains_key(*part) {
-                                map.insert(
-                                    part.to_string(),
-                                    toml::Value::Table(toml::map::Map::new()),
-                                );
-                            }
-                            current = map.get_mut(*part).unwrap();
-                        }
-                    }
-                }
-                return Ok(());
-            }
+        if matches!(self.mode, SecretMode::Env) {
+            return Err(SecretsError::SetSecretError(
+                "Cannot set environment variables.".into(),
+            ));
         }
+        self.insert(key, toml::Value::String(value.to_owned()), true)
     }
 
-    /// Save secrets to disk (encrypting if a key is present or requested)
-    pub fn save(&mut self) -> Result<(), SecretsError> {
-        // If we don't have an encryption key, ask if user wants to encrypt
-        if self.encryption_key.is_none() {
-            // For non-interactive save (e.g. automated), we might skip this.
-            // But for CLI tool, we can ask.
-            // For now, let's default to plain text if no key is set, unless we force it.
-            // Or we can prompt to set a password.
+    pub fn apply_edit(&mut self, edit: &SecretEdit) -> Result<(), SecretsError> {
+        let mut next = self.clone();
+        match edit {
+            SecretEdit::Create { name, value } => {
+                if value.trim().is_empty() {
+                    return Err(SecretsError::SetSecretError("Enter a secret value.".into()));
+                }
+                next.insert(name, toml::Value::String(value.clone()), false)?;
+            }
+            SecretEdit::Rename { name, new_name } => {
+                let value = next.take(name)?;
+                next.insert(new_name, value, false)?;
+            }
+            SecretEdit::Delete { name } => {
+                next.take(name)?;
+            }
         }
+        next.mode = SecretMode::Secret;
+        next.save()?;
+        *self = next;
+        Ok(())
+    }
 
+    /// Save secrets to disk, preserving the encryption of the loaded store.
+    pub fn save(&mut self) -> Result<(), SecretsError> {
         let toml_string = toml::to_string(&self.secrets)
             .map_err(|e| SecretsError::IoError(format!("Failed to serialize secrets: {}", e)))?;
 
@@ -356,25 +432,44 @@ impl SecretsManager {
             toml_string
         };
 
-        // Ensure directory exists
-        if let Some(parent) = self.config_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                SecretsError::IoError(format!("Failed to create config directory: {}", e))
-            })?;
+        let io_error = |e: io::Error| SecretsError::IoError(e.to_string());
+        let path = match self.config_path.canonicalize() {
+            Ok(path) => path,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.config_path.clone(),
+            Err(e) => return Err(io_error(e)),
+        };
+        let parent = path.parent().unwrap_or(Path::new("."));
+        fs::create_dir_all(parent).map_err(io_error)?;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(path.with_added_extension("lock"))
+            .map_err(io_error)?;
+        lock.lock().map_err(io_error)?;
+        let on_disk = match fs::metadata(&path) {
+            Ok(m) if m.is_file() => Some(Sha256::digest(fs::read(&path).map_err(io_error)?).into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Ok(_) => {
+                return Err(SecretsError::IoError(
+                    "Expected a regular secrets file.".into(),
+                ));
+            }
+            Err(e) => return Err(io_error(e)),
+        };
+        if on_disk != self.file_digest {
+            return Err(SecretsError::Conflict(
+                "The secrets file changed on disk. Restart Arena or rerun the CLI command to load the current file.".into(),
+            ));
         }
-
-        // Write to file
-        let mut file = fs::File::create(&self.config_path)
-            .map_err(|e| SecretsError::IoError(format!("Failed to create secrets file: {}", e)))?;
-
-        // Set permissions to 600
-        let mut perms = file.metadata().unwrap().permissions();
-        perms.set_mode(0o600);
-        file.set_permissions(perms).unwrap();
-
+        let mut file = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
         file.write_all(output_content.as_bytes())
-            .map_err(|e| SecretsError::IoError(format!("Failed to write secrets: {}", e)))?;
-
+            .map_err(io_error)?;
+        file.as_file().sync_all().map_err(io_error)?;
+        file.persist(&path).map_err(|e| io_error(e.error))?;
+        self.file_digest = Some(Sha256::digest(output_content.as_bytes()).into());
         Ok(())
     }
 
@@ -434,6 +529,80 @@ mod tests {
     use super::*;
 
     #[test]
+    fn literal_dots_and_nested_paths_are_independently_editable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.toml");
+        fs::write(
+            &path,
+            r#""openai.work" = "flat"
+[openai]
+work = "nested"
+"#,
+        )
+        .unwrap();
+        let mut store = SecretsManager::load_from_path(&path).unwrap();
+        let literal = r#""openai.work""#;
+        assert!(store.key_names().contains(&literal.to_owned()));
+        store
+            .apply_edit(&SecretEdit::Rename {
+                name: literal.into(),
+                new_name: "openai.personal".into(),
+            })
+            .unwrap();
+        assert_eq!(store.get("openai.work").as_deref(), Some("nested"));
+        assert_eq!(store.get("openai.personal").as_deref(), Some("flat"));
+    }
+
+    #[test]
+    fn edits_preserve_encryption_and_leave_stale_writers_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.toml");
+        let mut store = SecretsManager::load_from_path(&path).unwrap();
+        store.set_password("fixture password");
+        store
+            .apply_edit(&SecretEdit::Create {
+                name: "openai.old".into(),
+                value: "fixture value".into(),
+            })
+            .unwrap();
+        let mut stale = store.clone();
+        store
+            .apply_edit(&SecretEdit::Rename {
+                name: "openai.old".into(),
+                new_name: "openai.new".into(),
+            })
+            .unwrap();
+        let bytes = fs::read_to_string(&path).unwrap();
+        let encrypted: EncryptedFile = toml::from_str(&bytes).unwrap();
+        assert!(encrypted.encrypted);
+        assert!(!bytes.contains("fixture value"));
+        let nonce = general_purpose::STANDARD
+            .decode(encrypted.nonce.unwrap())
+            .unwrap();
+        let cipher = Aes256Gcm::new(&store.encryption_key.unwrap().into());
+        let data = general_purpose::STANDARD.decode(encrypted.data).unwrap();
+        let plaintext = cipher
+            .decrypt(Nonce::from_slice(&nonce), data.as_ref())
+            .unwrap();
+        assert_eq!(
+            toml::from_str::<toml::Value>(std::str::from_utf8(&plaintext).unwrap()).unwrap(),
+            store.secrets
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(matches!(
+            stale.apply_edit(&SecretEdit::Delete {
+                name: "openai.old".into()
+            }),
+            Err(SecretsError::Conflict(_))
+        ));
+        assert_eq!(stale.key_names(), ["openai.old"]);
+        assert_eq!(fs::read_to_string(path).unwrap(), bytes);
+    }
+
+    #[test]
     fn test_list_profiles() {
         let toml_str = r#"
             [secrets]
@@ -450,6 +619,7 @@ mod tests {
             mode: SecretMode::Secret,
             secrets,
             config_path: PathBuf::from("dummy"),
+            file_digest: None,
             encryption_key: None,
             salt: None,
         };
@@ -478,6 +648,7 @@ mod tests {
             mode: SecretMode::Secret,
             secrets: toml::from_str(toml_str).unwrap(),
             config_path: PathBuf::from("dummy"),
+            file_digest: None,
             encryption_key: None,
             salt: None,
         };
@@ -504,6 +675,7 @@ mod tests {
             mode: SecretMode::Secret,
             secrets: toml::from_str("").unwrap(),
             config_path: PathBuf::from("dummy"),
+            file_digest: None,
             encryption_key: None,
             salt: None,
         };
@@ -519,6 +691,7 @@ mod tests {
             mode: SecretMode::Secret,
             secrets,
             config_path: PathBuf::from("dummy"),
+            file_digest: None,
             encryption_key: None,
             salt: None,
         };
@@ -542,6 +715,7 @@ mod tests {
             mode: SecretMode::Secret,
             secrets,
             config_path: PathBuf::from("dummy"),
+            file_digest: None,
             encryption_key: None,
             salt: None,
         };
